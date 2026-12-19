@@ -14,7 +14,7 @@ python3 -m venv .venv
 `.github/workflows/ci.yml` 在 push 到 `main` 或 pull_request 时运行三个 job，同分支旧运行会被并发组取消：
 
 - `static`：`bash -n crowdbastion.sh lib/*.sh`；`python3 -m py_compile lib/*.py tests/*.py tools/check-doc-links.py`；ShellCheck（沿用 `-x -e SC2317,SC2329,SC2120,SC2119`，以 warning 级别运行，避免孤立把既有 info 级 SC2030/SC2031/SC2015 当作门禁）；`git diff --check`；`python3 tools/check-doc-links.py` 检查 `readme.md`、`SECURITY.md`、`docs/**/*.md` 的相对链接。脚本只读，目标是已发布文档；`tmp/`、`private-audit/`、`superpowers/`、`local-files.json` 等仅本地保留的路径按 `docs/repository-layout.md` 忽略，规则见脚本 docstring，回归为 `tests/test_doc_links.py`（已加入 quick 分层）。
-- `quick`：安装 `tests/requirements.txt`，以 `sudo env "PATH=$PATH" python3 tests/run_tests.py --tier quick --timings /tmp/quick-timings.json` 运行并上传耗时 JSON。GitHub 托管 runner 以普通用户 `runner` 登录，而 CLI 的 root 校验、锁/权限用例和 chown 夹具需要 root；runner 有免密 sudo，`env "PATH=$PATH"` 保留带 PyYAML 的 setup-python 解释器。
+- `quick`：安装 `tests/requirements.txt`，以 `sudo env "PATH=$PATH" python3 tests/run_tests.py --tier quick --timings /tmp/quick-timings.json` 运行并上传耗时 JSON。GitHub 托管 runner 以普通用户 `runner` 登录，而 CLI 的 root 校验、锁/权限用例和 chown 夹具需要 root；runner 有免密 sudo，`env "PATH=$PATH"` 保留带 PyYAML 的 setup-python 解释器。`core` 分层面向快速本地回归（不依赖 root，可在 PR 前手动运行，不替代 `quick` 门禁）。
 - `full`：仅在 `workflow_dispatch` 或每日定时（nightly，`30 19 * * *` UTC / 北京时间 03:30）运行 `--tier full --require-no-skips`（同样使用 sudo+env PATH）。完整回归含依赖固定版本官方资源的模块（`CROWDSEC_TEST_RELEASE`、`CROWDBASTION_TEST_NGINX/LUA_PREFIX`、`GOST_TEST_BINARY` 及官方 Web 归档），资源未随仓库分发时会 skip 并被严格模式拒绝，因此该 job 目前设为 `continue-on-error` 仅作观察，待固定资源可复现后再作为发布门禁。
 
 本机运行与 CI 等价的非 root 回归不需要 sudo；在非 root 环境下 quick/full 中约 40 项依赖 root 或权限语义的用例会失败，这是环境限制，不应通过放宽断言或改产品代码绕过。官方 Web 归档路径可用 `CROWDBASTION_TEST_BOUNCER_ARCHIVE`、`CROWDBASTION_TEST_HTTP_ARCHIVE` 覆盖，默认仍为 `/tmp/crowdsec-official-openresty.tgz` 与 `/tmp/crowdsec-http`。
@@ -22,6 +22,9 @@ python3 -m venv .venv
 从仓库根目录执行：
 
 ```bash
+# 快速本地回归（core，非 root 可运行，约数分钟）：智能流程、通知、自定义 Bot、V2bX、Real IP 与原生安装事务
+.venv/bin/python tests/run_tests.py --tier core
+
 # 日常核心回归：防误封、凭据、事务、锁、双栈、转发证据与生命周期
 .venv/bin/python tests/run_tests.py --tier quick
 
@@ -44,7 +47,9 @@ python3 -m venv .venv
 .venv/bin/python tests/run_tests.py --tier quick --list
 ```
 
-`test_tiers.json` 显式列出 quick、integration、archive 的模块，三者不重叠。full 包含全部发现的测试，包括未列入清单的新模块。quick 是精选子集，不能代替完整验证；普通功能模块在 full 中，通过 `--module` 单独运行。模块筛选与 `--tier` 取交集；未知模块、重复清单、空选择或导入失败返回 2，避免静默漏测。只列清单仍会导入测试模块。
+`test_tiers.json` 显式列出 core、quick、integration、archive 的模块，四者不重叠。`core` 选取非 root 友好且改动频率高的功能模块，用于提交前快速回归；`quick` 保留防误封、锁、权限等 root 相关精选用例，作为 CI 门禁；`integration` 为外部依赖专项；`archive` 为历史节点脚本。full 包含全部发现的测试，包括未列入清单的新模块。各分层均为精选子集，不能代替完整验证；普通功能模块在 full 中，通过 `--module` 单独运行。模块筛选与 `--tier` 取交集；未知模块、重复清单、空选择或导入失败返回 2，避免静默漏测。只列清单仍会导入测试模块。
+
+建议命令：提交前或 PR 迭代用 `--tier core` 加改动模块 `--module`；合并前用 `--tier quick`；发布或跨模块变更前运行 full（`--require-no-skips`）；`core` 不改变 `quick`/`full` 的语义与数量。
 
 专项入口复用已有测试：integration 包含 Lua Nginx、官方通知插件和本地 TLS worker 等环境依赖模块；其中部分测试在普通主机上也能运行。常见依赖由现有用例检查，包括 `CROWDBASTION_TEST_NGINX`、`CROWDBASTION_TEST_LUA_PREFIX`、`CROWDSEC_TEST_RELEASE`、openssl 和预备好的固定版本资源。严格检查某一专项可加 `--module`，不必为无关模块备齐依赖。
 

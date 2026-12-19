@@ -17,6 +17,8 @@ class WorkflowFixtureContract(unittest.TestCase):
         self.assertEqual(unittest.defaultTestLoader.loadTestsFromModule(module).countTestCases(), 0)
 
 import json
+import subprocess
+import sys
 import tempfile
 
 
@@ -28,21 +30,19 @@ class TestEntrypoint(unittest.TestCase):
         self.tests = self.base / 'tests'
         self.tests.mkdir()
         self.marker = self.base / 'executed'
-        for name in ('quick', 'normal', 'integration', 'archive'):
+        for name in ('core', 'quick', 'normal', 'integration', 'archive'):
             (self.tests / f'test_{name}.py').write_text(
                 'import unittest\nfrom pathlib import Path\n'
                 'class Case(unittest.TestCase):\n'
                 f'    def test_{name}(self):\n'
                 f'        Path({str(self.marker)!r}).write_text({name!r})\n')
         self.manifest = self.base / 'tiers.json'
-        self.config = {'version': 1, 'quick': ['test_quick'],
+        self.config = {'version': 1, 'core': ['test_core'], 'quick': ['test_quick'],
                        'integration': ['test_integration'], 'archive': ['test_archive']}
         self.manifest.write_text(json.dumps(self.config))
 
     def run_entrypoint(self, *args):
         # Separate interpreters prevent unittest discovery caching temporary modules.
-        import subprocess
-        import sys
         bootstrap = ('import sys;sys.path.insert(0,sys.argv[1]);import run_tests;'
                      'raise SystemExit(run_tests.main(sys.argv[4:],'
                      'test_dir=sys.argv[2],tiers_path=sys.argv[3]))')
@@ -52,7 +52,7 @@ class TestEntrypoint(unittest.TestCase):
         return result
 
     def test_tiers_and_module_filters_list_without_running_setup(self):
-        for tier, count in (('full', 4), ('quick', 1), ('integration', 1), ('archive', 1)):
+        for tier, count in (('full', 5), ('core', 1), ('quick', 1), ('integration', 1), ('archive', 1)):
             with self.subTest(tier=tier):
                 result = self.run_entrypoint('--tier', tier, '--list')
                 self.assertEqual(result.returncode, 0, result.stderr)
@@ -69,9 +69,9 @@ class TestEntrypoint(unittest.TestCase):
         result = self.run_entrypoint('--timings', str(report), '--top', '1')
         self.assertEqual(result.returncode, 0, result.stderr)
         data = json.loads(report.read_text())
-        self.assertEqual(data['counts']['run'], 4)
+        self.assertEqual(data['counts']['run'], 5)
         self.assertTrue(data['accepted'])
-        self.assertEqual(len(data['tests']), 4)
+        self.assertEqual(len(data['tests']), 5)
         self.assertEqual({row['status'] for row in data['tests']}, {'passed'})
         self.assertTrue(all(row['seconds'] >= 0 for row in data['tests']))
         self.assertGreaterEqual(data['seconds'], 0)
@@ -126,6 +126,10 @@ class Optional(unittest.TestCase):
         variants = [dict(self.config, quick=['test_typo']),
                     dict(self.config, quick=['test_quick', 'test_quick']),
                     dict(self.config, integration=['test_quick']),
+                    dict(self.config, core=['test_archive']),
+                    dict(self.config, archive=['test_core']),
+                    {key: value for key, value in self.config.items() if key != 'core'},
+                    dict(self.config, core='test_core'),
                     dict(self.config, quick='test_quick'),
                     dict(self.config, version=2)]
         for config in variants:
@@ -136,6 +140,10 @@ class Optional(unittest.TestCase):
                 self.assertFalse(self.marker.exists())
         self.manifest.write_text(json.dumps(self.config))
         result = self.run_entrypoint('--module', 'test_missing')
+        self.assertEqual(result.returncode, 2, result.stderr)
+        result = self.run_entrypoint('--tier', 'unknown', '--list')
+        self.assertEqual(result.returncode, 2)
+        result = self.run_entrypoint('--tier', 'core', '--module', 'test_missing', '--list')
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertFalse(self.marker.exists())
 
@@ -162,6 +170,28 @@ class Expected(unittest.TestCase):
         self.assertEqual(data['counts']['expected_failures'], 1)
         self.assertEqual(data['counts']['unexpected_successes'], 1)
         self.assertIn('unexpected_success', {row['status'] for row in data['tests']})
+
+    def test_repository_manifest_layers_are_valid_and_core_lists_only_assigned_modules(self):
+        manifest = json.loads((ROOT / 'tests' / 'test_tiers.json').read_text())
+        self.assertEqual(set(manifest), {'version', 'core', 'quick', 'integration', 'archive'})
+        self.assertEqual(manifest['version'], 1)
+        seen = set()
+        for tier in ('core', 'quick', 'integration', 'archive'):
+            modules = manifest[tier]
+            self.assertIsInstance(modules, list)
+            self.assertTrue(modules, tier)
+            self.assertEqual(len(modules), len(set(modules)), tier)
+            self.assertFalse(seen & set(modules), tier)
+            seen.update(modules)
+        available = {path.stem for path in (ROOT / 'tests').glob('test_*.py')}
+        self.assertEqual(seen - available, set())
+        result = subprocess.run(
+            [sys.executable, str(ROOT / 'tests' / 'run_tests.py'), '--tier', 'core', '--list'],
+            text=True, capture_output=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        listed = result.stdout.splitlines()
+        self.assertTrue(listed)
+        self.assertEqual({line.split('.')[0] for line in listed}, set(manifest['core']))
 
     def test_unwritable_timing_report_is_an_error(self):
         # A directory at the requested filename also fails reliably as root.
