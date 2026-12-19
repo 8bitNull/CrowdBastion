@@ -45,7 +45,14 @@ python3 -m venv .venv
 
 # 只看清单，不运行 setUp/用例
 .venv/bin/python tests/run_tests.py --tier quick --list
+
+# 可选并行：按模块分组，最多 N 个子进程（默认 1 串行，--list 忽略 --jobs）
+.venv/bin/python tests/run_tests.py --tier core --jobs 4
 ```
+
+`--jobs N`（N>1）把已选用例按模块分组，每个模块在独立子进程中运行，最多同时 N 个，先完成的模块先补位；子进程的 stdout/stderr 重定向到临时文件（不经过管道，避免大输出阻塞）。父进程合并各子报告为同一结构的 `--timings` JSON 并汇总 `counts`、跳过原因、慢项与失败详情；子进程异常退出或缺少可用报告返回 2。`--jobs 1` 保持原串行路径不变。实测本机 8 核非 root：`--tier core` 串行约 170 秒，`--jobs 4` 约 80 秒（523 项全过、零跳过，tests ID/状态与串行一致），`--jobs 8` 约 68 秒；`--tier quick --jobs 4` 约 41 秒（串行约 65 秒）。新增 `test_test_runner` 回归覆盖并行与串行结构/副作用一致、失败/夹具错误/严格跳过退出码、非法参数及子进程大输出不死锁。
+
+本地开发验证脚本 `tools/verify-change.sh`（浏览器无关，bash ≥ 4.4）把改动感知的静态检查（`git diff --check HEAD`、`bash -n`、单次 ShellCheck、改动 Python 的 `py_compile`）与测试运行合并为一条命令：检测到 `tests/run_tests.py --help` 含 `--jobs` 时透传 `--jobs N`（或 `VERIFY_CHANGE_JOBS`）。`--baseline PATH` 可对比 main 上保存的 `--timings` 快照：本次 failed/error/unexpected_success 与 skipped 集合都不超出基线、无基线用例缺失且数量不少于基线时判为通过，非 root 下 quick 的固定环境失败因此可一条命令判定。`--tests {core,quick,full,none}`、`--module`（作为额外一次模块运行）、`--timings PATH`、`--all-static`、`--keep-timings` 见 `--help`；退出码 0 通过、1 检查失败、2 用法/配置错误。回归为 `tests/test_verify_change.py`（quick 分层）。
 
 `test_tiers.json` 显式列出 core、quick、integration、archive 的模块，四者不重叠。`core` 选取非 root 友好且改动频率高的功能模块，用于提交前快速回归；`quick` 保留防误封、锁、权限等 root 相关精选用例，作为 CI 门禁；`integration` 为外部依赖专项；`archive` 为历史节点脚本。full 包含全部发现的测试，包括未列入清单的新模块。各分层均为精选子集，不能代替完整验证；普通功能模块在 full 中，通过 `--module` 单独运行。模块筛选与 `--tier` 取交集；未知模块、重复清单、空选择或导入失败返回 2，避免静默漏测。只列清单仍会导入测试模块。
 
