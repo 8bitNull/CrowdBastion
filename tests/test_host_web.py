@@ -189,6 +189,36 @@ cscli() {
         self.assertEqual(self.file.stat().st_ino, before)
         self.assertEqual(self.commands().count('systemctl reload nginx'), reloads)
 
+    def test_linking_existing_api_key_config_tightens_permissions(self):
+        self.file.write_text('API_KEY=keep-secret\nAPPSEC_URL=http://old.example:7422\n')
+        self.file.chmod(0o644)
+        p = self.run_install()
+        self.assertEqual(p.returncode, 0, p.stdout+p.stderr)
+        self.assertEqual(self.file.stat().st_mode & 0o777, 0o600)
+        self.assertIn('API_KEY=keep-secret', self.file.read_text())
+
+    def test_stage_web_bouncer_tightens_only_api_key_configs(self):
+        import subprocess
+        helper = str(ROOT/'lib/crowdsec_config.py')
+        source = self.config/'source-bouncer.conf'
+        source.write_text('API_KEY=keep-secret\nAPPSEC_URL=http://old.example:7422\n')
+        staged = self.base/'staged-bouncer.conf'
+        staged.write_text('API_KEY=keep-secret\nAPPSEC_URL=http://old.example:7422\n')
+        staged.chmod(0o644)
+        result = subprocess.run(['python3', helper, 'stage-web-bouncer', str(source),
+                                 'http://127.0.0.1:7422', str(staged)], text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(staged.stat().st_mode & 0o777, 0o600)
+        self.assertIn('APPSEC_URL=http://127.0.0.1:7422', staged.read_text())
+        self.assertEqual(source.stat().st_mode & 0o777, 0o644)
+        public = self.base/'public-bouncer.conf'
+        public.write_text('APPSEC_URL=http://old.example:7422\n')
+        public.chmod(0o640)
+        result = subprocess.run(['python3', helper, 'web-bouncer', str(public),
+                                 'http://127.0.0.1:7422'], text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(public.stat().st_mode & 0o777, 0o640)
+
     def test_terminated_existing_link_restores_url_and_reloads_original(self):
         original = 'API_KEY=keep-secret\nAPPSEC_URL=http://old.example:7422\n'
         self.file.write_text(original)
