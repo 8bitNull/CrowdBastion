@@ -374,7 +374,8 @@ install_crowdsec_core() (
     if [[ "$fresh" == true ]]; then
         local installer
         installer=$(mktemp) || return 1
-        if ! curl -fLsS --connect-timeout 10 --max-time 120 https://install.crowdsec.net -o "$installer" || ! bash "$installer"; then
+        # 安装脚本内容由上游更新，不固定哈希；仅允许官方 HTTPS 下载并禁止跳转降级。
+        if ! curl -fLsS --proto '=https' --proto-redir '=https' --connect-timeout 10 --max-time 120 https://install.crowdsec.net -o "$installer" || ! bash "$installer"; then
             rm -f "$installer"
             log_err '官方软件源配置失败。'
             return 1
@@ -1084,7 +1085,7 @@ link_docker_appsec() (
     begin_config_change "$file" "$APPSEC_DOCKER_LINKS" || { rm -f -- "$stage"; return 1; }
     changed=true
     yaml_tool link-docker-bouncer "$file" "$APPSEC_DOCKER_LINKS" "$selected" "$target" "$name" "$appsec_url" "${transport_args[@]}" &&
-        cp -- "$stage" "$file" && docker exec "$selected" nginx -t || return 1
+        cp -- "$stage" "$file" && chmod 600 "$file" && docker exec "$selected" nginx -t || return 1
     if ! config_change_needed; then
         committed=true
         log_info '容器接入配置未变化，跳过重载。'
@@ -1194,7 +1195,7 @@ check_appsec_status() {
     return "$result"
 }
 
-verify_appsec() {
+verify_appsec() (
     require_core && require_yaml && require_commands curl || return 1
     local target='' marker probe metrics_url work http verdict result attempt observation="${1:-}" flow_snapshot="${2:-}" flow_target="${3:-}"
     prompt target '输入你管理的网站根地址（如 https://example.com，留空取消）: ' || return 0
@@ -1208,8 +1209,9 @@ verify_appsec() {
     log_info '健康检查使用正常页面或专用 /healthz，避免定时请求攻击路径。'
     confirm '仍从当前主机发送这次 AppSec 验证请求？' || return 0
     work=$(mktemp -d) || return 1
+    trap 'rm -rf -- "$work"' EXIT
     metrics_url=$(python3 "${SCRIPT_DIR}/lib/crowdsec_detection_diagnose.py" metrics-url "${CS_DIR}/config.yaml" 2>/dev/null) || metrics_url=''
-    cscli metrics show appsec || { rm -rf -- "$work"; return 1; }
+    cscli metrics show appsec || return 1
     : > "$work/before"
     : > "$work/after"
     if [[ -n "$metrics_url" ]] && curl -fsS --max-time 5 "$metrics_url" > "$work/raw"; then
@@ -1217,7 +1219,6 @@ verify_appsec() {
     fi
     if ! http=$(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' "$probe"); then
         log_err 'failed / 失败：验证请求传输失败。'
-        rm -rf -- "$work"
         return 1
     fi
     for attempt in 1 2 3; do
@@ -1229,21 +1230,20 @@ verify_appsec() {
         [[ "$verdict" == passed ]] && break
         [[ "$attempt" == 3 ]] || sleep 1
     done
-    cscli metrics show appsec || { rm -rf -- "$work"; return 1; }
+    cscli metrics show appsec || return 1
     log_info "HTTP=${http}；唯一请求标识=${marker}"
     case "$verdict" in
         passed)
             log_info 'passed / 通过（辅助证据）：HTTP 403，Processed、Blocked 与 crowdsecurity/vpatch-env-access 规则命中均增长。'
             if [[ -n "$observation" ]]; then
-                flow_tool write-observation "$observation" web_auxiliary "$flow_target" "$target" "$marker" || { rm -rf -- "$work"; return 1; }
+                flow_tool write-observation "$observation" web_auxiliary "$flow_target" "$target" "$marker" || return 1
             fi ;;
         failed) log_err 'failed / 失败：测试未阻断，且 AppSec 请求/阻断/规则计数没有增长。' ;;
         *) log_warn 'inconclusive / 无法判断：HTTP 与 AppSec 请求/阻断/规则证据不足、指标不可读或发生重置。' ;;
     esac
     log_warn '累计指标可能包含同时发生的其他流量，不能单独证明这一次请求经过 AppSec；请在访问日志关联唯一标识、外部访客 IP，并核对具体规则日志。403 也可能来自原有 WAF。'
-    rm -rf -- "$work"
     return "$result"
-}
+)
 
 rollback_appsec_runtime() {
     APPSEC_FILES_RESTORED=false
@@ -1281,9 +1281,12 @@ disable_appsec() (
             [[ "$running" == true ]] || { log_err '管理的 Web 容器未运行；请先恢复容器再停用接入。'; return 1; }
             running=$(docker inspect --format '{{.HostConfig.NetworkMode}}' "$container") || return 1
             if [[ "$running" != host ]]; then
-                stage=$(mktemp -d) || return 1
-                if ! transport_inspect "$container" "$stage" || ! transport_tool check-link "$APPSEC_DOCKER_LINKS" "$file" "$stage/inspection" "$stage/networks"; then rm -rf -- "$stage"; return 1; fi
-                rm -rf -- "$stage"
+                (
+                    local check_stage
+                    check_stage=$(mktemp -d) || exit 1
+                    trap 'rm -rf -- "$check_stage"' EXIT
+                    transport_inspect "$container" "$check_stage" && transport_tool check-link "$APPSEC_DOCKER_LINKS" "$file" "$check_stage/inspection" "$check_stage/networks"
+                ) || return 1
             elif yaml_tool docker-link-private "$file" "$APPSEC_DOCKER_LINKS" >/dev/null 2>&1; then
                 log_err '原 bridge 接入网络已变化，未停用引擎。'; return 1
             fi
@@ -1315,7 +1318,7 @@ disable_appsec() (
             fi
             [[ "$status" != 0 ]] || status=1
         fi
-        [[ -z "$stage" ]] || rm -f -- "$stage"
+        [[ -z "$stage" ]] || rm -rf -- "$stage"
         exit "$status"
     }
     trap appsec_disable_exit EXIT
@@ -1584,7 +1587,12 @@ repair_firewall_bouncer() (
         key=$(cscli bouncers add "$new_name" -o raw) || return 1
         [[ "$key" =~ ^[A-Za-z0-9_-]{16,}$ ]] || { log_err '未获取有效 Bouncer 密钥。'; return 1; }
     fi
-    if ! curl -fsS --connect-timeout 3 --max-time 5 -H "X-Api-Key: ${key}" "${url%/}/v1/decisions" >/dev/null; then
+    local curl_header="X-Api-Key: ${key}"
+    curl_header=${curl_header//\\/\\\\}
+    curl_header=${curl_header//\"/\\\"}
+    curl_header=${curl_header//$'\r'/\\r}
+    curl_header=${curl_header//$'\n'/\\n}
+    if ! curl -fsS --connect-timeout 3 --max-time 5 --config - "${url%/}/v1/decisions" >/dev/null <<< "header = \"${curl_header}\""; then
         log_err 'Bouncer 密钥无法访问 LAPI，请核查 URL 与已注册密钥；不会删除其他 Bouncer。'
         return 1
     fi

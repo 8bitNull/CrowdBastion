@@ -13,17 +13,17 @@ appsec_guard_config() {
     fi
 }
 
-appsec_managed_hooks() {
+appsec_managed_hooks() (
     local name="$1" container="$2" mounts="$3" effective status=0
     effective=$(mktemp) || return 1
+    trap 'rm -f -- "$effective"' EXIT
     if ! docker exec "$container" nginx -T > "$effective" 2>&1 ||
         ! web_tool active-hooks "$WEB_INSTALLS" "$name" <(printf '%s' "$mounts") "$effective" >/dev/null; then
         log_err '受管 Web Bouncer 未进入有效请求钩子，或存在覆盖；请先核对有效配置。'
         status=1
     fi
-    rm -f -- "$effective"
     return "$status"
-}
+)
 
 configure_appsec_policy() (
     require_core && require_yaml || return 1
@@ -57,9 +57,11 @@ configure_appsec_policy() (
             [[ -n "$file" ]] || { log_err '未找到持久化官方 Web Bouncer 配置；未修改容器。'; return 1; }
             appsec_guard_config "$file" "$container" "$target" || return 1
             if [[ -n "$native_targets" ]]; then
-                entry=$(mktemp) || return 1
-                if ! web_tool check "$WEB_INSTALLS" "$name" <(printf '%s' "$mounts") "$entry"; then rm -f -- "$entry"; return 1; fi
-                rm -f -- "$entry"
+                if ! (
+                    entry=$(mktemp) || exit 1
+                    trap 'rm -f -- "$entry"' EXIT
+                    web_tool check "$WEB_INSTALLS" "$name" <(printf '%s' "$mounts") "$entry"
+                ); then return 1; fi
                 managed=true
                 appsec_managed_hooks "$name" "$container" "$mounts" || return 1
                 if web_tool lapi-policy-supported "$WEB_INSTALLS" "$name" <(printf '%s' "$mounts") >/dev/null 2>&1; then lapi_supported=true; fi
