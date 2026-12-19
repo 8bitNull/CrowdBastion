@@ -50,6 +50,16 @@ HUB_COLLECTIONS_FUNCTIONS = (
 )
 HUB_MAINTENANCE_SOURCE_LINE = 'source "${SCRIPT_DIR}/lib/hub_maintenance.sh"'
 UPDATE_LOGROTATE_FILE_LINE = "UPDATE_LOGROTATE_FILE='/etc/logrotate.d/crowdsec-1key'"
+USER_EXPERIENCE = ROOT / 'lib' / 'user_experience.sh'
+ADVANCED_MENU_FUNCTIONS = (
+    'manage_installation', 'show_website_withdrawal_help',
+    'manage_website_protection', 'manage_real_ip', 'manage_diagnostics',
+    'manage_website_diagnostics', 'manage_relay_diagnostics',
+    'manage_basic_repairs', 'manage_integrations', 'show_main_menu',
+    'manage_advanced',
+)
+USER_EXPERIENCE_SOURCE_LINE = 'source "${SCRIPT_DIR}/lib/user_experience.sh"'
+NODE_ROLES_LINE = "NODE_ROLES=''"
 
 
 def definitions(text):
@@ -234,6 +244,26 @@ class MaintenanceOptimizeModuleLayout(unittest.TestCase):
         self.assertEqual(len(re.findall(r'^' + re.escape(CORE_RULES_CHANGED_LINE) + r'$', text, re.M)), 1)
         self.assertLess(text.index(MAINTENANCE_LOCK_LINE), text.index(MAINTENANCE_SOURCE_LINE))
         self.assertLess(text.index(CORE_RULES_CHANGED_LINE), text.index(MAINTENANCE_SOURCE_LINE))
+
+
+class AdvancedMenuModuleLayout(unittest.TestCase):
+    def test_module_exists_and_defines_moved_menus(self):
+        self.assertTrue(USER_EXPERIENCE.is_file())
+        text = USER_EXPERIENCE.read_text(encoding='utf-8')
+        found = all_definitions(text)
+        for name in ADVANCED_MENU_FUNCTIONS:
+            self.assertIn(name, found)
+            self.assertEqual(len(re.findall(r'^' + re.escape(name) + r'\(\) [({]', text, re.M)), 1)
+
+    def test_main_sources_module_instead_of_defining_menus(self):
+        text = MAIN.read_text(encoding='utf-8')
+        found = all_definitions(text)
+        for name in ADVANCED_MENU_FUNCTIONS:
+            self.assertNotIn(name, found)
+        self.assertIn('# shellcheck source=lib/user_experience.sh\n' + USER_EXPERIENCE_SOURCE_LINE, text)
+        self.assertEqual(text.count(USER_EXPERIENCE_SOURCE_LINE), 1)
+        self.assertEqual(len(re.findall(r'^' + re.escape(NODE_ROLES_LINE) + r'$', text, re.M)), 1)
+        self.assertLess(text.index(NODE_ROLES_LINE), text.index(USER_EXPERIENCE_SOURCE_LINE))
 
 
 if __name__ == '__main__':
