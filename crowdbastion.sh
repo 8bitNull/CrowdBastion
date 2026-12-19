@@ -49,6 +49,7 @@ MAINTENANCE_LOCK='/run/lock/crowdsec-1key.lock'
 MAINTENANCE_RUNTIME='/usr/local/lib/crowdsec-1key'
 UPDATE_BACKUPS='/var/backups/crowdsec-1key'
 UPDATE_LOG='/var/log/crowdsec-1key-update.log'
+UPDATE_LOGROTATE_FILE='/etc/logrotate.d/crowdsec-1key'
 CORE_RULES_CHANGED=false
 source "${SCRIPT_DIR}/lib/maintenance.sh"
 # shellcheck source=lib/webui.sh
@@ -748,117 +749,6 @@ uninstall_all_waf_extensions() {
     done
     if ((${#removals[@]})); then hub_maintenance remove "${removals[@]}" || return $?; fi
     log_succ '已处理已知 Web 日志检测集合。'
-}
-
-manage_waf_rules() {
-    load_node_roles || return 1
-    if [[ -e "${CS_DIR}/bouncers/crowdsec-firewall-bouncer.yaml.remote.json" ]] || { node_has_role remote && [[ ! -e "${CS_DIR}/config.yaml" && ! -L "${CS_DIR}/config.yaml" ]]; }; then
-        log_info '远端执行节点的检测规则应在检测中心维护；本机不添加、更新或删除检测规则。'
-        return 0
-    fi
-    require_core || return 1
-    local choice
-    while true; do
-        printf '\n检测规则\n1. 添加检测规则\n2. 查看已安装的规则\n3. 更新检测规则\n4. 补齐基础检测规则\n5. 删除不再使用的规则\n0. 返回\n'
-        prompt choice '请选择 [0-5]: ' || return 0
-        case "$choice" in
-            1) manage_rule_installation; continue ;;
-            2) cscli collections list ;;
-            3) manage_rule_updates; continue ;;
-            4) reset_waf_to_core_baseline purpose ;;
-            5) manage_rule_removal; continue ;;
-            0) return 0 ;;
-            *) log_warn '无效选项。'; continue ;;
-        esac
-        pause
-    done
-}
-
-manage_rule_installation() {
-    local choice
-    while true; do
-        printf '\n添加检测规则\n1. 网站访问日志\n2. WordPress 网站日志\n3. 防火墙日志（需已开启日志记录）\n0. 返回\n'
-        prompt choice '请选择 [0-3]: ' || return 0
-        case "$choice" in
-            1) install_web_rules ;;
-            2) install_collections crowdsecurity/wordpress && reload_core_rules ;;
-            3) install_collections crowdsecurity/iptables && reload_core_rules ;;
-            0) return 0 ;;
-            *) log_warn '无效选项。'; continue ;;
-        esac
-        pause
-    done
-}
-
-manage_rule_updates() {
-    local choice
-    while true; do
-        printf '\n更新检测规则\n1. 现在更新\n2. 设置自动更新\n0. 返回\n'
-        prompt choice '请选择 [0-2]: ' || return 0
-        case "$choice" in
-            1) update_hub_logged ;;
-            2) manage_auto_update; continue ;;
-            0) return 0 ;;
-            *) log_warn '无效选项。'; continue ;;
-        esac
-        pause
-    done
-}
-
-manage_rule_removal() {
-    local choice
-    while true; do
-        printf '\n删除检测规则\n1. 选择要删除的规则\n2. 移除已知的网站和防火墙日志规则\n0. 返回\n'
-        prompt choice '请选择 [0-2]: ' || return 0
-        case "$choice" in
-            1) uninstall_specific_waf_collection ;;
-            2) uninstall_all_waf_extensions ;;
-            0) return 0 ;;
-            *) log_warn '无效选项。'; continue ;;
-        esac
-        pause
-    done
-}
-
-enable_auto_update() {
-    require_core || return 1
-    local minute="${1:-30}" hour="${2:-3}"
-    if [[ ! "$minute" =~ ^[0-9]{1,2}$ || ! "$hour" =~ ^[0-9]{1,2}$ ]] || ! ((10#$minute <= 59 && 10#$hour <= 23)); then log_err '分钟应为 0–59，小时应为 0–23。'; return 1; fi
-    local cron_service
-    cron_service=cron
-    [[ "$OS_ID" =~ ^(centos|rhel|almalinux|rocky|fedora)$ ]] && cron_service=crond
-    systemctl is-active --quiet "$cron_service" || { log_err "${cron_service} 服务未运行，请先启用。"; return 1; }
-    mkdir -p "$(dirname "$CRON_FILE")" || return 1
-    local rotation='/etc/logrotate.d/crowdsec-1key'
-    begin_config_change "$CRON_FILE" "$rotation" || return 1
-    install_maintenance_runtime || return 1
-    local runner="${MAINTENANCE_RUNTIME}/current/manager.sh"
-    if ! printf '# CrowdSec Hub 更新；服务器时区，使用锁、备份和失败回滚。\nSHELL=/bin/bash\nPATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n%s %s * * * root /bin/bash %s --update-hub >/dev/null 2>&1\n' "$((10#$minute))" "$((10#$hour))" "$runner" > "$CRON_FILE"; then restore_config_change; return 1; fi
-    if ! chmod 644 "$CRON_FILE"; then restore_config_change; return 1; fi
-    if [[ -d "$(dirname "$rotation")" ]]; then
-        if ! printf '%s {\n    weekly\n    rotate 8\n    maxsize 5M\n    missingok\n    notifempty\n    compress\n    copytruncate\n    create 0600 root root\n}\n' "$UPDATE_LOG" > "$rotation" || ! chmod 644 "$rotation"; then restore_config_change; return 1; fi
-    fi
-    log_succ "已设置每天 ${hour}:${minute} 更新 Hub 规则。"
-}
-
-manage_auto_update() {
-    require_core || return 1
-    local choice minute hour
-    while true; do
-        printf '\n检测规则自动更新（按服务器时间）\n1. 每天 03:30\n2. 自定义时间\n3. 关闭\n4. 查看任务\n0. 返回\n'
-        prompt choice '请选择 [0-4]: ' || return 0
-        case "$choice" in
-            1) enable_auto_update ;;
-            2)
-                prompt minute '分钟 [30]: ' && prompt hour '小时 [3]: ' || return 0
-                enable_auto_update "${minute:-30}" "${hour:-3}" ;;
-            3) rm -f "$CRON_FILE" && log_succ '定时更新已关闭。' ;;
-            4) if [[ -f "$CRON_FILE" ]]; then cat "$CRON_FILE"; else log_info '尚未启用。'; fi ;;
-            0) return 0 ;;
-            *) log_warn '无效选项。'; continue ;;
-        esac
-        pause
-    done
 }
 
 bind_crowdsec_console() {
