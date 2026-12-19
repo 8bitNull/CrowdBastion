@@ -78,6 +78,71 @@ class Verdicts(unittest.TestCase):
         self.assertEqual(report['status'], 2)
 
 
+class StatusJsonOptionalFields(unittest.TestCase):
+    def setUp(self):
+        import crowdbastion_health
+        self.health = crowdbastion_health
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+
+    def test_missing_version_is_null_and_existing_contract_is_unchanged(self):
+        records = [('core', 'required'), ('core', 'ok'), ('traffic', 'required'), ('traffic', 'pending')]
+        report = self.health.structured_report(records, 2, 'overall', 'relay', str(self.root/'config.yaml'), root=self.root)
+        self.assertEqual(report['version'], 1)
+        self.assertIsNone(report['product_version'])
+        self.assertEqual(report['acceptance_summary'],
+                         {'baseline': 'A-02 open', 'checklist': 'docs/audit/acceptance-checklist.md'})
+        self.assertTrue({'version', 'checked_at', 'config_path', 'roles', 'scope', 'checks',
+                         'required', 'summary'}.issubset(report))
+        self.assertEqual(report['summary']['status'], 2)
+        self.assertEqual(report['checks']['traffic'], 'pending')
+
+    def test_version_file_is_read_without_changing_conclusions(self):
+        records = [('core', 'required'), ('core', 'fault')]
+        baseline = self.health.structured_report(records, 1, 'overall', 'relay', 'c')
+        (self.root/'VERSION').write_text('  1.2.3\n')
+        versioned = self.health.structured_report(records, 1, 'overall', 'relay', 'c', root=self.root)
+        self.assertEqual(versioned['product_version'], '1.2.3')
+        self.assertEqual(versioned['version'], 1)
+        self.assertEqual(versioned['summary'], baseline['summary'])
+        self.assertEqual(versioned['checks'], baseline['checks'])
+        self.assertEqual(versioned['required'], baseline['required'])
+        self.assertEqual(versioned['scope'], baseline['scope'])
+
+    def test_blank_oversized_non_utf8_and_symlink_version_are_null(self):
+        target = self.root/'target'
+        target.write_text('9.9.9\n')
+        for name, value in (('blank', '  \n'), ('oversized', '1'*257), ('non-utf8', b'\xff\xfe')):
+            with self.subTest(name=name):
+                (self.root/'VERSION').unlink(missing_ok=True)
+                if isinstance(value, bytes):
+                    (self.root/'VERSION').write_bytes(value)
+                else:
+                    (self.root/'VERSION').write_text(value)
+                self.assertIsNone(self.health.product_version(self.root))
+        (self.root/'VERSION').unlink(missing_ok=True)
+        (self.root/'VERSION').symlink_to(target)
+        self.assertIsNone(self.health.product_version(self.root))
+        (self.root/'VERSION').unlink()
+        (self.root/'VERSION').mkdir()
+        self.assertIsNone(self.health.product_version(self.root))
+
+    def test_json_cli_emits_additive_fields_and_keeps_exit_status(self):
+        events = self.root/'events'
+        events.write_text('core\trequired\ncore\tfault\n')
+        result = subprocess.run([sys.executable, str(ROOT/'lib/crowdbastion_health.py'), 'json',
+                                 str(events), '1', 'overall', 'relay', str(self.root/'config.yaml')],
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1, result.stdout+result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report['version'], 1)
+        self.assertEqual(report['summary']['status'], result.returncode)
+        self.assertEqual(report['product_version'], self.health.product_version())
+        self.assertEqual(report['acceptance_summary']['baseline'], 'A-02 open')
+        self.assertEqual(report['acceptance_summary']['checklist'], 'docs/audit/acceptance-checklist.md')
+
+
 class SummaryWorkflow(unittest.TestCase):
     setUp = test_workflows.WorkflowFixtureMixin.setUp
     run_shell = test_workflows.WorkflowFixtureMixin.run_shell

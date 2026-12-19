@@ -91,7 +91,7 @@ bash crowdbastion.sh --help
 | `--enable-wal` | 确认本地 SQLite 后启用官方 WAL 配置 |
 | `--status` | 按用途只读检查，显示一个结论与一个推荐下一步；不显示交互菜单 |
 | `--status-details` | 显示整体检查结论与完整技术详情；未选择用途时检查网站范围 |
-| `--status-json` | 同源只读检查，输出版本 1 JSON：检查项、范围、采样时间、配置路径与统一结论，不含原始诊断 |
+| `--status-json` | 同源只读检查，输出版本 1 JSON：检查项、范围、采样时间、配置路径与统一结论，不含原始诊断；可选只增字段 `product_version`、`acceptance_summary` |
 | `--help`、`-h` | 帮助，不需要 root |
 
 每次仅指定一个操作。`--update-hub` 可无人值守执行；其他安装/配置入口仍保留必要的输入与确认。
@@ -145,7 +145,7 @@ bash crowdbastion.sh --help
 
 `--status`、`--relay-status`、`--diagnose-v2bx` 默认显示简短总结，区分运行通过但拦截待验证、发现问题、部署未完成与检查未完成。退出 `1` 表示发现异常或读取失败，`2` 表示部署／证据不全或实际拦截待验证；组合用途中 `1` 优先。详情参数沿用相同判断和退出码。服务、规则引用和累计 AppSec 计数不代表所有公网站点已验证阻断。
 
-`--status-json` 使用相同采集和结论规则，正常输出单个 JSON 对象，字段包括 `version=1`、`checked_at`（Unix 秒）、`config_path`、`roles`、`scope`、`checks`、`required`（原始采集中的必检项）和 `summary`；进程退出码与 `summary.status` 一致。无 root、依赖缺失或初始化失败时可能没有有效 JSON，调用方应视为检查未完成。只读状态不会把历史验收或服务 active 当作当前流量阻断通过。
+`--status-json` 使用相同采集和结论规则，正常输出单个 JSON 对象。版本仍为 `version=1`，必选字段包括 `checked_at`（Unix 秒）、`config_path`、`roles`、`scope`、`checks`、`required`（原始采集中的必检项）和 `summary`；进程退出码与 `summary.status` 一致。可选的只增字段（不改变版本与既有语义，也不影响退出码）：`product_version`（仓库根目录 `VERSION` 文件去除首尾空白；文件不存在、为空或不可读时为 `null`）和 `acceptance_summary`（只读常量对象 `{"baseline": "A-02 open", "checklist": "docs/audit/acceptance-checklist.md"}`，表示当前现场验收基线，不代表本次检查通过）。无 root、依赖缺失或初始化失败时可能没有有效 JSON，调用方应视为检查未完成。只读状态不会把历史验收或服务 active 当作当前流量阻断通过。
 
 健康检查与专项 AppSec 状态共用有效数据源检查，每次读取一次监听列表；WebUI 共用部署就绪检查，每次只核对一次容器健康、实际端口的 HTTP 健康响应及独立 LAPI 登录，未配置端口时使用默认 3000。可选组件未部署不会作为异常。
 
