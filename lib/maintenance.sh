@@ -167,13 +167,7 @@ webui_owns_port() {
     local port="$1" processes sockets
     processes=$(docker top crowdsec-web-ui -eo pid 2>/dev/null) || return 1
     sockets=$(ss -H -lntp "sport = :${port}") || return 1
-    python3 - "$processes" "$sockets" <<'PY'
-import re
-import sys
-pids = set(re.findall(r'^\s*(\d+)\s*$', sys.argv[1], re.M))
-owners = set(re.findall(r'pid=(\d+)', sys.argv[2]))
-sys.exit(0 if owners and owners <= pids else 1)
-PY
+    maintenance_tool webui-owns-port "$processes" "$sockets"
 }
 
 install_maintenance_runtime() {
