@@ -38,6 +38,12 @@ HUB_RULES_FUNCTIONS = (
     'manage_waf_rules', 'manage_rule_installation', 'manage_rule_updates',
     'manage_rule_removal', 'enable_auto_update', 'manage_auto_update',
 )
+HUB_COLLECTIONS_FUNCTIONS = (
+    'install_collections', 'install_web_rules', 'get_registered_machines',
+    'verify_and_heal_host_core', 'check_and_clean_redundant_instances',
+    'install_baseline_collections', 'reset_waf_to_core_baseline',
+    'uninstall_specific_waf_collection', 'uninstall_all_waf_extensions',
+)
 HUB_MAINTENANCE_SOURCE_LINE = 'source "${SCRIPT_DIR}/lib/hub_maintenance.sh"'
 UPDATE_LOGROTATE_FILE_LINE = "UPDATE_LOGROTATE_FILE='/etc/logrotate.d/crowdsec-1key'"
 
@@ -162,7 +168,7 @@ class WebUIModuleLayout(unittest.TestCase):
         self.assertIn('# shellcheck source=lib/webui.sh\n' + WEBUI_SOURCE_LINE, text)
         self.assertEqual(text.count(WEBUI_SOURCE_LINE), 1)
         self.assertGreater(text.index(WEBUI_SOURCE_LINE), text.index(MAINTENANCE_SOURCE_LINE))
-        self.assertLess(text.index(WEBUI_SOURCE_LINE), text.index('install_baseline_collections() {'))
+        self.assertLess(text.index(WEBUI_SOURCE_LINE), text.index('FIREWALL_DROPIN='))
 
 
 class HubRulesModuleLayout(unittest.TestCase):
@@ -186,6 +192,24 @@ class HubRulesModuleLayout(unittest.TestCase):
         self.assertEqual(text.count(UPDATE_LOGROTATE_FILE_LINE + '\n'), 1)
         self.assertLess(text.index("UPDATE_LOG='/var/log/crowdsec-1key-update.log'"), text.index(UPDATE_LOGROTATE_FILE_LINE))
         self.assertLess(text.index(UPDATE_LOGROTATE_FILE_LINE), text.index('CORE_RULES_CHANGED=false'))
+
+
+class HubCollectionsModuleLayout(unittest.TestCase):
+    def test_module_exists_and_defines_moved_collections_helpers(self):
+        self.assertTrue(HUB_MAINTENANCE.is_file())
+        text = HUB_MAINTENANCE.read_text(encoding='utf-8')
+        found = all_definitions(text)
+        for name in HUB_COLLECTIONS_FUNCTIONS:
+            self.assertIn(name, found)
+            self.assertEqual(len(re.findall(r'^' + re.escape(name) + r'\(\) [({]', text, re.M)), 1)
+
+    def test_main_sources_module_instead_of_defining_collections_helpers(self):
+        text = MAIN.read_text(encoding='utf-8')
+        found = all_definitions(text)
+        for name in HUB_COLLECTIONS_FUNCTIONS:
+            self.assertNotIn(name, found)
+        self.assertIn('# shellcheck source=lib/hub_maintenance.sh\n' + HUB_MAINTENANCE_SOURCE_LINE, text)
+        self.assertEqual(text.count(HUB_MAINTENANCE_SOURCE_LINE), 1)
 
 
 if __name__ == '__main__':
