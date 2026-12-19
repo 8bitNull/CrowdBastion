@@ -1,4 +1,4 @@
-"""Shell module layout: moved firewall and AppSec helpers live in lib/ only."""
+"""Shell module layout: moved firewall, AppSec and health helpers live in lib/ only."""
 import re
 from pathlib import Path
 import unittest
@@ -17,6 +17,9 @@ APPSEC_FUNCTIONS = (
     'diagnose_appsec_containers',
 )
 APPSEC_SOURCE_LINE = 'source "${SCRIPT_DIR}/lib/appsec_audit.sh"'
+HEALTH_SUMMARY = ROOT / 'lib' / 'health_summary.sh'
+HEALTH_SUMMARY_FUNCTIONS = ('check_web_health_status',)
+HEALTH_SUMMARY_SOURCE_LINE = 'source "${SCRIPT_DIR}/lib/health_summary.sh"'
 
 
 def definitions(text):
@@ -59,6 +62,25 @@ class AppSecModuleLayout(unittest.TestCase):
         self.assertIn('# shellcheck source=lib/appsec_audit.sh\n' + APPSEC_SOURCE_LINE, text)
         self.assertEqual(text.count(APPSEC_SOURCE_LINE), 1)
         self.assertLess(text.index('APPSEC_FILE='), text.index(APPSEC_SOURCE_LINE))
+
+
+class HealthSummaryModuleLayout(unittest.TestCase):
+    def test_module_exists_and_defines_moved_helpers(self):
+        self.assertTrue(HEALTH_SUMMARY.is_file())
+        text = HEALTH_SUMMARY.read_text(encoding='utf-8')
+        found = definitions(text)
+        for name in HEALTH_SUMMARY_FUNCTIONS:
+            self.assertIn(name, found)
+            self.assertEqual(len(re.findall(r'^' + re.escape(name) + r'\(\) \{', text, re.M)), 1)
+
+    def test_main_sources_module_instead_of_defining_helpers(self):
+        text = MAIN.read_text(encoding='utf-8')
+        found = definitions(text)
+        for name in HEALTH_SUMMARY_FUNCTIONS:
+            self.assertNotIn(name, found)
+        self.assertIn('# shellcheck source=lib/health_summary.sh\n' + HEALTH_SUMMARY_SOURCE_LINE, text)
+        self.assertEqual(text.count(HEALTH_SUMMARY_SOURCE_LINE), 1)
+        self.assertLess(text.index('MAINTENANCE_LOCK='), text.index(HEALTH_SUMMARY_SOURCE_LINE))
 
 
 if __name__ == '__main__':
