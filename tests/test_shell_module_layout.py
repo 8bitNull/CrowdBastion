@@ -1,4 +1,4 @@
-"""Firewall shell module layout: moved firewall helpers live in lib/firewall.sh only."""
+"""Shell module layout: moved firewall and AppSec helpers live in lib/ only."""
 import re
 from pathlib import Path
 import unittest
@@ -11,6 +11,12 @@ FUNCTIONS = (
     'diagnose_self_report',
 )
 SOURCE_LINE = 'source "${SCRIPT_DIR}/lib/firewall.sh"'
+APPSEC = ROOT / 'lib' / 'appsec_audit.sh'
+APPSEC_FUNCTIONS = (
+    'appsec_default_listener_ready', 'appsec_containers',
+    'diagnose_appsec_containers',
+)
+APPSEC_SOURCE_LINE = 'source "${SCRIPT_DIR}/lib/appsec_audit.sh"'
 
 
 def definitions(text):
@@ -34,6 +40,25 @@ class FirewallModuleLayout(unittest.TestCase):
         self.assertIn('# shellcheck source=lib/firewall.sh\n' + SOURCE_LINE, text)
         self.assertEqual(text.count(SOURCE_LINE), 1)
         self.assertLess(text.index('FIREWALL_DROPIN='), text.index(SOURCE_LINE))
+
+
+class AppSecModuleLayout(unittest.TestCase):
+    def test_module_exists_and_defines_moved_helpers(self):
+        self.assertTrue(APPSEC.is_file())
+        text = APPSEC.read_text(encoding='utf-8')
+        found = definitions(text)
+        for name in APPSEC_FUNCTIONS:
+            self.assertIn(name, found)
+            self.assertEqual(len(re.findall(r'^' + re.escape(name) + r'\(\) \{', text, re.M)), 1)
+
+    def test_main_sources_module_instead_of_defining_helpers(self):
+        text = MAIN.read_text(encoding='utf-8')
+        found = definitions(text)
+        for name in APPSEC_FUNCTIONS:
+            self.assertNotIn(name, found)
+        self.assertIn('# shellcheck source=lib/appsec_audit.sh\n' + APPSEC_SOURCE_LINE, text)
+        self.assertEqual(text.count(APPSEC_SOURCE_LINE), 1)
+        self.assertLess(text.index('APPSEC_FILE='), text.index(APPSEC_SOURCE_LINE))
 
 
 if __name__ == '__main__':
