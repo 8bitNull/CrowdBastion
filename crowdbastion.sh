@@ -330,6 +330,7 @@ install_crowdsec_core() (
     require_commands systemctl || return 1
     if [[ "$preparation" == apply ]]; then
         [[ "${MAINTENANCE_LOCK_HELD:-}" == true ]] || return 75
+        # shellcheck disable=SC2030 # install_crowdsec_core is a subshell function; CURRENT_IP is intentionally scoped to it
         CURRENT_IP=$(flow_tool core-plan-read "$prepared_plan" "$profile") || return 1
     else
         detect_admin_ip
@@ -1020,7 +1021,7 @@ diagnose_appsec_containers() {
 }
 
 link_docker_appsec() (
-    local containers id image name selected='' network effective hooks target file mounts stage
+    local containers id image name selected='' network effective hooks target file mounts stage=''
     containers=$(appsec_containers) || return 1
     [[ -n "$containers" ]] || { log_err '没有检测到运行中的 Nginx/OpenResty 容器。'; return 1; }
     printf '%s\n' "$containers"
@@ -1273,7 +1274,7 @@ disable_appsec() (
     confirm '停用本工具配置的 AppSec？外部数据源和规则集合保留。' || return 0
     local files=("$APPSEC_FILE" "$APPSEC_LINKS") file service
     local reloaded=()
-    local docker_links='' container web_target resolved mounts running stage
+    local docker_links='' container web_target resolved mounts running stage=''
     local docker_reloaded=()
     if [[ -f "$APPSEC_DOCKER_LINKS" ]]; then
         require_commands docker || return 1
@@ -1501,6 +1502,7 @@ safe_manual_ban() {
         log_err '缺少 ip 命令，不能排除本机接口地址，拒绝封禁。'
         return 1
     fi
+    # shellcheck disable=SC2031 # CURRENT_IP is set in this shell by detect_admin_ip; the subshell write is in install_crowdsec_core
     python3 "${SCRIPT_DIR}/lib/crowdsec_safety.py" guard-ban "$1" "$CS_DIR" "$CURRENT_IP" "$interfaces"
 }
 
@@ -1625,6 +1627,7 @@ manage_firewall_ops() {
         manage_remote_firewall_ops
         return $?
     fi
+    # shellcheck disable=SC2031 # NODE_ROLES is loaded in this shell; unrelated subshell functions write their own NODE_ROLES
     if [[ "$NODE_ROLES" == node ]] && ! node_core_present; then
         log_info '当前仅配置 V2bX 观察，尚无本地检测核心；请从首页 3 确认本机检测或接收中心结果目标。'
         return 0
@@ -1707,7 +1710,7 @@ setup_telegram_notification() {
     if [[ "$smart_status" == 0 ]]; then
         log_err '当前启用了分级通知；请先在 TG 菜单第 6 项恢复原通知模式，再修改通知目标。'; return 1
     elif [[ "$smart_status" != 2 ]]; then return 1; fi
-    local token chat endpoint routes
+    local token='' chat='' endpoint='' routes
     local delivery="${1:-preserve}" choice
     local -a replaced_routes=()
     prompt token 'Telegram Bot Token: ' && prompt chat 'Chat ID（个人或负数群组 ID）: ' && prompt endpoint 'HTTPS API 端点 [https://api.telegram.org]: ' || return 1
@@ -1868,6 +1871,7 @@ smart_audit_and_optimize() (
     if [[ "${MAINTENANCE_LOCK_HELD:-}" != true ]]; then locked_operation smart_audit_and_optimize "$@"; return $?; fi
     load_node_roles || { log_err '用途配置无法读取；请先检查或重新选择用途。'; return 1; }
     local optimize_web=true
+    # shellcheck disable=SC2031 # NODE_ROLES is loaded right above in this subshell; other subshell writes cannot reach it
     if [[ -n "$NODE_ROLES" ]] && ! node_has_role web && ! node_web_deployed; then
         optimize_web=false
     fi
@@ -2341,8 +2345,12 @@ manage_advanced() {
             6) locked_operation manage_uninstall_center; continue ;;
             7) locked_operation select_node_roles ;;
             8) interactive_health_check ;;
-            9) if [[ -n "${FLOW_WORK:-}" ]]; then flow_details "$FLOW_WORK/snapshot" "$FLOW_WORK"; else interactive_health_check; fi ;;
-            10) if [[ -n "${FLOW_WORK:-}" ]]; then flow_task_list "$FLOW_WORK/snapshot"; else log_info '请从智能首页查看待办。'; fi ;;
+            9)
+                # shellcheck disable=SC2031 # FLOW_WORK is dynamically scoped from the flow_run subshell via flow_advanced
+                if [[ -n "${FLOW_WORK:-}" ]]; then flow_details "$FLOW_WORK/snapshot" "$FLOW_WORK"; else interactive_health_check; fi ;;
+            10)
+                # shellcheck disable=SC2031 # FLOW_WORK is dynamically scoped from the flow_run subshell via flow_advanced
+                if [[ -n "${FLOW_WORK:-}" ]]; then flow_task_list "$FLOW_WORK/snapshot"; else log_info '请从智能首页查看待办。'; fi ;;
             11) manage_proxy_guidance ;;
             0) return 0 ;;
             *) log_warn '无效选项，请输入菜单编号。' ;;
