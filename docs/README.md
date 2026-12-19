@@ -19,6 +19,7 @@
 | [选定入口端口策略](port-policy.md) | 私有 JSON、SSH 保护、双栈 host/Docker 原始目标端口、暂存与回退 |
 | [可选 TCP 配置与归属](network-configuration.md) | 链接别名、loader 优先级、内核默认值恢复及实际吞吐边界 |
 | [维护边界](optimization-boundary.md) | 配置所有权、支持前提与验收要求 |
+| [上游版本兼容矩阵](upstream-compatibility.md) | 固定／已知上游版本、证据位置与只读升级提示 |
 
 ## 中转与 V2bX 落地
 

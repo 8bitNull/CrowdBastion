@@ -1,5 +1,23 @@
 #!/usr/bin/env python3
-"""Business intent and evidence-driven tasks; never executes system commands."""
+"""Business intent and evidence-driven tasks; never executes system commands.
+
+模块契约（与 docs/audit/2026-11-04-intelligent-flow-review.md 对应）：
+
+- 职责：保存业务目标与私有流程记录（user-flow.json），根据只读快照与任务
+  证据指纹生成待办、推荐与暂缓/续办状态；本模块只计算和校验，不执行任何系统命令。
+- 任务与证据来源：任务来自 crowdbastion_flow_probe.discover() 的只读快照
+  （inventory、targets、checks、pending 等）及已有 guard 检查结果；证据指纹
+  随配置、网络、接入配置或登记变化而变化。
+- 何时保持“待验证”：服务运行、日志解析、辅助请求测试或代理说明均不等于
+  实际拦截；conclusion 面向外部保持“实际拦截待验证”，来源核验缺少真实日志
+  证据时保持待人工核验，只有证据指纹匹配时暂缓/已查看记录才生效。
+- 锁内复核点：save_state 要求调用方先持有既有管理锁；guard 命令（见
+  crowdbastion_flow_cli.py）在管理锁内复核 intent_token、快照指纹、完整性与
+  目标实例的 config_hash/network/integration_hash，过时即拒绝。
+- 对应关系：六轮复审修复见
+  docs/audit/2026-11-04-intelligent-flow-review.md（首轮至上轮及提交前补充
+  复核）；交付说明见 docs/audit/2026-11-04-intelligent-user-flow.md。
+"""
 import json
 import hashlib
 import math
