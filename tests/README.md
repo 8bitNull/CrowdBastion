@@ -53,6 +53,40 @@ python3 -m venv .venv
 
 专项入口复用已有测试：integration 包含 Lua Nginx、官方通知插件和本地 TLS worker 等环境依赖模块；其中部分测试在普通主机上也能运行。常见依赖由现有用例检查，包括 `CROWDBASTION_TEST_NGINX`、`CROWDBASTION_TEST_LUA_PREFIX`、`CROWDSEC_TEST_RELEASE`、openssl 和预备好的固定版本资源。严格检查某一专项可加 `--module`，不必为无关模块备齐依赖。
 
+## 准备固定版本专项资源
+
+专项测试依赖固定版本的官方资源，不随仓库分发。`tests/specialist-deps.json` 记录资源名、版本、上游 URL、可信 SHA256 及其仓库来源、约定放置路径和对应测试环境变量；`tests/prepare_specialist_deps.py` 只依赖 Python 标准库，按清单下载、校验 SHA256、解包/放置并生成环境变量脚本。资源目录默认 `tests/.deps/`（已加入 `.gitignore`），可用 `--dest` 或 `CROWDBASTION_TEST_DEPS_DIR` 覆盖。
+
+```bash
+# 下载并校验全部有可信 SHA256 的资源，解包到 tests/.deps/ 并写入 tests/.deps/env.sh
+python3 tests/prepare_specialist_deps.py --dest tests/.deps
+
+# 只处理部分资源，或只校验已有文件（不联网、不写入 env.sh）
+python3 tests/prepare_specialist_deps.py --dest tests/.deps --only openresty-bouncer --only lua-resty-http
+python3 tests/prepare_specialist_deps.py --dest tests/.deps --verify-only
+
+# 只用本地已下载文件（禁止下载），可同时把 export 行打印到标准输出
+python3 tests/prepare_specialist_deps.py --dest tests/.deps --offline --print-env
+
+# 在仓库根目录启用环境变量后运行环境依赖专项
+source tests/.deps/env.sh
+python3 tests/run_tests.py --tier integration --require-no-skips
+```
+
+清单中的校验值只取自仓库已有可信记录，脚本不编造、不跳过校验：
+
+| 资源 | 固定版本 | 校验值来源 | 环境变量 / 用途 |
+| --- | --- | --- | --- |
+| CrowdSec 发布包 | v1.8.1 | `docs/audit/2026-11-04-specialist-dependency-validation.md:19` | `CROWDSEC_TEST_RELEASE`（`test_telegram`、`test_notify_integration`） |
+| gost | v3.3.3 linux amd64 | `docs/audit/2026-11-04-specialist-dependency-validation.md:20` | `GOST_TEST_BINARY`（`test_relay_benchmark`） |
+| CrowdSec OpenResty Bouncer | v1.2.3 | `lib/crowdsec_web.py:13`（`BOUNCER_SHA`） | `CROWDBASTION_TEST_BOUNCER_ARCHIVE` |
+| lua-resty-http | v0.17.1 | `lib/crowdsec_web.py:14`（`HTTP_SHA`） | `CROWDBASTION_TEST_HTTP_ARCHIVE` |
+| OpenResty 及 openssl111/pcre/zlib 包 | 1.25.3.2-2~bookworm1 等 | `tests/verify_web.py:36-39` | 解包到 `tests/.deps/openresty/`，供 `verify_web.py --cache tests/.deps` 离线缓存或隔离解包 |
+| Lua Nginx 运行时（9 个 Debian 12 包） | Nginx 1.22.1-9+deb12u10、libnginx-mod-http-lua 0.10.23 等 | 仓库无记录，`"sha256": null` | `CROWDBASTION_TEST_NGINX`、`CROWDBASTION_TEST_LUA_PREFIX` |
+| pycdlib | 1.14.0 | 仓库无记录，`"sha256": null` | 由 `pip install -r tests/requirements-integration.txt` 安装，脚本仅检查能否导入 |
+
+仍需人工确认的资源：`nginx-lua-runtime` 的 9 个 Debian 包摘要只存在于本地审计 `resources.json`，清单标记 `"sha256": null`，脚本拒绝自动下载；需人工核对本机 APT 索引 SHA256 后用 `dpkg-deb -x` 解包到 `tests/.deps/nginx-root`（`nginx` 位于 `usr/sbin/nginx`），确认可信摘要后填入清单的 `sha256` 与 `sha256_source` 才会纳入自动准备。`pycdlib` wheel 摘要同样未入库，不通过本脚本安装。`--verify-only` 只校验有可信 SHA256 的归档及目标文件，对 `sha256` 为 `null` 的条目只报告缺失/存在，不视为摘要通过。`tests/.deps/env.sh` 只导出本次已就绪且带可信 SHA256 的资源（以及已人工放置的 `nginx-lua-runtime`）；未就绪的条目不会写入。上游 URL 以清单为准，`lua-resty-http` 的 codeload URL 与 `lib/native_web_bouncer.sh` 使用的 GitHub 归档地址内容 SHA256 相同。因 `nginx-lua-runtime` 未人工准备时返回非零，新克隆可先 `--only` 逐个准备有可信 SHA256 的资源，或按提示补齐人工资源后再运行整套命令。`docs/audit/2026-11-04-specialist-dependency-validation.md` 引用的本地 `environment.sh` 仍仅存在于原工作区，新克隆不能直接使用。
+
 真实内核网络、容器/虚拟机、官方 Bouncer 与 realm/gost 的数据面验收，仍使用已有 `verify_relay_network.py`、`verify_relay_iptables.py`、`verify_remote_bouncer.py`、`verify_vps_matrix.py` 等隔离实验入口，按各脚本 `--help` 和相关文档准备条件。普通 unittest 通过不代表这些实验已执行，也不代表公网 UDP、重启或攻击流量验收通过。实际执行的版本、范围和结果以对应验收报告为准。
 
 真实 Docker 发布端口实验使用 `verify_docker_network.py`：
