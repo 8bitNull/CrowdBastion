@@ -53,7 +53,8 @@
     "test_remote_bouncer",
     "test_doc_links",
     "test_custom_bot_module_layout",
-    "test_flow_probe_module_layout"
+    "test_flow_probe_module_layout",
+    "test_audit_index"
   ],
   "integration": [
     "test_nginx_reload",

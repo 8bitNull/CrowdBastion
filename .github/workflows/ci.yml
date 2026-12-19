@@ -35,7 +35,7 @@ jobs:
             bash -n "$script"
           done
       - name: Python compile
-        run: python3 -m py_compile lib/*.py tests/*.py tools/check-doc-links.py
+        run: python3 -m py_compile lib/*.py tests/*.py tools/check-doc-links.py tools/check-audit-index.py
       - name: ShellCheck
         run: |
           if ! command -v shellcheck >/dev/null 2>&1; then
@@ -65,6 +65,8 @@ jobs:
           fi
       - name: Documentation relative links
         run: python3 tools/check-doc-links.py
+      - name: Audit report index
+        run: python3 tools/check-audit-index.py
 
   quick:
     name: Quick regression

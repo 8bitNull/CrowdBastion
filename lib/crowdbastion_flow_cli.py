@@ -1,5 +1,24 @@
 #!/usr/bin/env python3
-"""Private flow protocol: JSON data in, fixed tokens out; no shell evaluation."""
+"""Private flow protocol: JSON data in, fixed tokens out; no shell evaluation.
+
+模块契约（与 docs/audit/2026-11-04-intelligent-flow-review.md 对应）：
+
+- 职责：供 lib/user_flow.sh 调用的内部 JSON 协议入口（snapshot、state、
+  token、save-goals、select-targets、choose-scope、resume、record、defer、
+  guard、merge-health 等），只输出固定 token 或脱敏 JSON，不做 shell 求值。
+- 任务与证据来源：任务与推荐来自 crowdbastion_flow.build_tasks()，快照来自
+  crowdbastion_flow_probe.discover()，健康结果来自旧 CLI 的 health JSON
+  （merge-health 仅合并允许的检查状态，保留旧 v1 格式不变）。
+- 何时保持“待验证”：verify_website 只记录“辅助测试已完成，实际防护待验证”，
+  inspect_proxy 只记录“适用说明已查看，运行待验证”；health 摘要失败而检查
+  项缺少 fault/missing/unknown 证据时补记 unknown；异常统一返回 1 并提示重新检查。
+- 锁内复核点：guard 在管理锁内核对 intent_token、任务阻止项、旧/新快照指纹
+  完整性与目标实例 config_hash/network/integration_hash；save-goals 与
+  select-targets 以 token 比对拒绝过期确认。
+- 对应关系：复审修复记录见
+  docs/audit/2026-11-04-intelligent-flow-review.md（含锁内计划过时拒绝与
+  暂缓/续办边界）；shell 侧锁与导航在 lib/user_flow.sh。
+"""
 import hashlib
 import ipaddress
 import json

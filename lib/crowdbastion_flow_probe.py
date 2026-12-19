@@ -1,5 +1,22 @@
 #!/usr/bin/env python3
-"""Bounded read-only inventory. Raw configuration and credentials never leave it."""
+"""Bounded read-only inventory. Raw configuration and credentials never leave it.
+
+模块契约（与 docs/audit/2026-11-04-intelligent-flow-review.md 对应）：
+
+- 职责：在共享时间预算内只读采集部署清单、网站实例、接入状态、来源与
+  pending 变更，输出脱敏后的快照；不写配置、不执行修改操作。
+- 任务与证据来源：快照各字段来自系统命令与受约束的本地配置文件读取，
+  配置/探测助手由 crowdbastion_flow_probe_config.py 与
+  crowdbastion_flow_probe_state.py 提供并在本模块显式 re-export。
+- 何时保持“待验证”：命令超时、输出过大、权限不足或证据缺失时标记
+  unknown/limitations，不推断为正常；缺少有效 AppSec 监听/采集证据时网站
+  保持未接入，来源证据不足时保持待人工核验。
+- 锁内复核点：guard 流程在管理锁内重新调用 discover() 生成快照，并比对指纹
+  与实例 config_hash/network/integration_hash；预算耗尽或指纹不完整时拒绝修改。
+- 对应关系：模块拆分与第五、六轮预算/恢复清单/AppSec 端点核对修复见
+  docs/audit/2026-11-04-intelligent-flow-review.md；测试回归映射见
+  tests/README.md 智能流程回归入口映射表。
+"""
 import hashlib
 import ipaddress
 import json

@@ -122,6 +122,19 @@ sudo .venv/bin/python tests/verify_docker_network.py \
 
 智能流程回归：`test_user_flow` 验证目标与任务依赖、私有状态和证据有效性，`test_user_flow_probe` 验证只读探测、预算及实例证据，`test_user_flow_shell` 验证真实 shell 导航、确认、续办、失败和锁内拒绝过时计划。普通单测使用临时树和系统命令替身，不代表已执行生产流量验收。
 
+智能流程回归入口映射表（六个模块，均包含在 full 中；核心非 root 回归可用 `--tier core`，改动对应文件时建议加跑相关 `--module`）：
+
+| 模块 | 覆盖内容 | 建议何时运行 |
+| --- | --- | --- |
+| `test_user_flow` | 业务目标与任务依赖、阻塞任务与暂缓/续办状态、私有状态校验、证据指纹与结论边界（`lib/crowdbastion_flow.py`） | 修改任务模型、状态格式、推荐/结论逻辑时 |
+| `test_user_flow_probe` | 只读探测、时间预算、实例与来源证据、快照脱敏与未知项保留（`lib/crowdbastion_flow_probe.py`） | 修改探测项、预算、配置读取或快照结构时 |
+| `test_user_flow_shell` | 真实 shell 导航、确认、续办、失败记录、锁内拒绝过时计划与 `guard` 调用（`lib/user_flow.sh`、`lib/crowdbastion_flow_cli.py`） | 修改 shell 流程入口、锁顺序、确认/交互或 CLI 协议时 |
+| `test_flow_probe_review` | 复审发现的探测回归：AppSec 端点与监听、配置指纹、容器/单击实例识别、来源与日志证据 | 修改 `crowdbastion_flow_probe*.py` 或接入状态判定时 |
+| `test_flow_remote_plan` | 远端接收中心计划、凭据/配置准备与执行前核对（与智能流程远端目标相关） | 修改远端计划、凭据传递或远端流程衔接时 |
+| `test_flow_review_regressions` | 六轮复审回归：事务扫描完整性、配置链接与指纹、来源前提、暂缓不能绕过阻塞、共享时间预算与 merge-health 等 | 智能流程任意改动提交前，或修复复审问题时 |
+
+另：`test_flow_probe_module_layout`（quick 分层）验证 `crowdbastion_flow_probe.py` 拆分后的单向导入与显式 re-export；改动模块布局时一并运行。映射对应 `docs/audit/2026-11-04-intelligent-flow-review.md` 的各轮修复记录。
+
 2026-11-04 智能流程变更后完整发现 1,728 项：1,684 通过、44 因环境条件跳过、无失败或错误，约 534 秒；新增智能流程 59 项全部通过。跳过和真实网络验收边界见 [交付记录](../docs/audit/2026-11-04-intelligent-user-flow.md)。
 
 2026-11-04 六轮复审修复后的 full：1,826 项，1,782 通过、44 环境跳过、0 失败或错误，624.44 秒。六个智能流程模块共 157 项，包含原三个模块及 `test_flow_review_regressions`、`test_flow_probe_review`、`test_flow_remote_plan`，均已纳入完整运行；覆盖事务扫描完整性、来源前提、逐实例执行、远端计划、Docker 实际 AppSec 端点和共享时间预算。详见[循环复审记录](../docs/audit/2026-11-04-intelligent-flow-review.md)。
