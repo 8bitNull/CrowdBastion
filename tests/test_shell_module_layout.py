@@ -10,6 +10,7 @@ FUNCTIONS = (
     'firewall_status', 'safe_manual_ban', 'manage_admin_allowlist',
     'diagnose_self_report',
 )
+FIREWALL_OPS_FUNCTIONS = ('repair_firewall_bouncer', 'manage_firewall_ops')
 SOURCE_LINE = 'source "${SCRIPT_DIR}/lib/firewall.sh"'
 APPSEC = ROOT / 'lib' / 'appsec_audit.sh'
 APPSEC_FUNCTIONS = (
@@ -55,6 +56,25 @@ class FirewallModuleLayout(unittest.TestCase):
         text = MAIN.read_text(encoding='utf-8')
         found = definitions(text)
         for name in FUNCTIONS:
+            self.assertNotIn(name, found)
+        self.assertIn('# shellcheck source=lib/firewall.sh\n' + SOURCE_LINE, text)
+        self.assertEqual(text.count(SOURCE_LINE), 1)
+        self.assertLess(text.index('FIREWALL_DROPIN='), text.index(SOURCE_LINE))
+
+
+class FirewallOpsModuleLayout(unittest.TestCase):
+    def test_module_exists_and_defines_moved_ops(self):
+        self.assertTrue(FIREWALL.is_file())
+        text = FIREWALL.read_text(encoding='utf-8')
+        found = all_definitions(text)
+        for name in FIREWALL_OPS_FUNCTIONS:
+            self.assertIn(name, found)
+            self.assertEqual(len(re.findall(r'^' + re.escape(name) + r'\(\) [({]', text, re.M)), 1)
+
+    def test_main_sources_module_instead_of_defining_ops(self):
+        text = MAIN.read_text(encoding='utf-8')
+        found = all_definitions(text)
+        for name in FIREWALL_OPS_FUNCTIONS:
             self.assertNotIn(name, found)
         self.assertIn('# shellcheck source=lib/firewall.sh\n' + SOURCE_LINE, text)
         self.assertEqual(text.count(SOURCE_LINE), 1)
