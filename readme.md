@@ -147,6 +147,18 @@ git pull --ff-only origin main
 bash crowdbastion.sh --help
 ```
 
+#### 稳定版本
+
+首个版本基线为 `v0.1.0`，建议跟踪发布 tag：
+
+```bash
+git fetch --tags
+git checkout v0.1.0
+bash crowdbastion.sh --help
+```
+
+也可继续在 `main` 上 `git pull --ff-only origin main` 获取最新改动。版本变化与已知限制见 [更新日志](CHANGELOG.md)。
+
 ### 同步定时任务维护副本
 
 已经启用定时更新时，`git pull` 不会更新 cron 使用的脚本副本，还需比较并确认同步：
