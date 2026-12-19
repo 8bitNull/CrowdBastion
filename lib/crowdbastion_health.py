@@ -10,6 +10,10 @@ import time
 
 sys.dont_write_bytecode = True
 
+# Optional, read-only metadata for --status-json. The JSON contract stays
+# version 1; these keys are additive and never affect the exit status.
+ACCEPTANCE_SUMMARY = {'baseline': 'A-02 open', 'checklist': 'docs/audit/acceptance-checklist.md'}
+
 # label, missing, fault, unknown, impact, recommended action
 CATALOG = {
     'core': ('本地检测服务运行', '本地检测服务尚未安装', '本地检测服务没有运行', '无法确认本地检测服务状态', '当前无法正常检测本机日志中的攻击。', 'core_logs'),
@@ -157,7 +161,23 @@ def summarize(records, status, scope, roles):
             'action': action, 'action_label': ACTIONS[action][0], 'next': ACTIONS[action][1]}
 
 
-def structured_report(records, status, scope, roles, config_path):
+def product_version(root=None):
+    """Return the repository-root VERSION file, or None when it is absent/unsafe."""
+    base = Path(__file__).resolve().parents[1] if root is None else Path(root)
+    path = base / 'VERSION'
+    if path.is_symlink() or not path.is_file():
+        return None
+    try:
+        with path.open('r', encoding='utf-8') as file:
+            raw = file.read(257)
+    except (OSError, ValueError):
+        return None
+    if len(raw) > 256:
+        return None
+    return raw.strip() or None
+
+
+def structured_report(records, status, scope, roles, config_path, root=None):
     expected, states = observations(records)
     summary = summarize(records, status, scope, roles)
     checked_roles = set(roles.split())
@@ -166,7 +186,9 @@ def structured_report(records, status, scope, roles, config_path):
     label = '、'.join(label for role, label in LABELS.items() if role in checked_roles)
     return {'version': 1, 'checked_at': time.time(), 'config_path': config_path,
             'checks': states, 'required': list(expected), 'summary': summary, 'roles': roles.split(),
-            'scope': {'relay': '中转防火墙', 'node': 'V2bX 落地'}.get(scope, label or '网站（尚未选择用途）')}
+            'scope': {'relay': '中转防火墙', 'node': 'V2bX 落地'}.get(scope, label or '网站（尚未选择用途）'),
+            'product_version': product_version(root),
+            'acceptance_summary': dict(ACCEPTANCE_SUMMARY)}
 
 
 def main(args):

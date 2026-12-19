@@ -14,6 +14,8 @@
 - [远端 Bouncer-only 节点](#远端-bouncer-only-节点)
 - [安装后的验证](#安装后的验证)
 - [修复后的状态反馈](#修复后的状态反馈)
+- [检查返回 2 怎么办](#检查返回-2-怎么办)
+- [如何收集问题信息](#如何收集问题信息)
 - [日常维护与更新](#日常维护与更新)
 - [备份与失败恢复](#备份与失败恢复)
 - [移除与卸载](#移除与卸载)
@@ -66,7 +68,7 @@
 
 防火墙迁移或暂存变更未结束时，提交/回退入口优先；退出不代表提交，也不取消原自动回退机制。防火墙维护仍可从 `4 → 4 → 5 → 5` 或 `--firewall-maintenance` 进入。
 
-CLI `--status`、`--status-details`、`--status-json` 保留既有用途范围、输出及退出码，不引入新问卷或新 JSON 字段；未保存旧用途时仍使用原默认检查范围。新首页单独根据业务目标与部署事实解析范围。
+CLI `--status`、`--status-details`、`--status-json` 保留既有用途范围、输出及退出码，不引入新问卷；`--status-json` 仅新增可选只增字段 `product_version`、`acceptance_summary`（版本仍为 1，既有字段语义不变）；未保存旧用途时仍使用原默认检查范围。新首页单独根据业务目标与部署事实解析范围。
 
 | 检查结论 | 对普通用户的含义 |
 | --- | --- |
@@ -276,6 +278,47 @@ sudo cscli decisions list
 交互检查显示当前阶段；选择推荐操作并成功修改配置或启动服务后，会自动进行一次只读复查。取消、仅查看说明或执行失败会保留本页和错误原因，仍可选 `3` 手动重查。`2` 查看技术详情，终端具备 `less` 时分页；`4` 导出权限为 `0600` 的脱敏报告。导出隐藏常见凭据（含带空格的 API Key 和 Cookie 字段）、IP 和 URL，分享前仍须核对域名、路径及业务信息；目标目录须已存在、归当前运行用户所有，且上级目录不能由其他用户替换，已有文件不会覆盖。
 
 首页先检查并推荐一步，专项工具集中在高级管理，日常维护在首页 `2`。已有部署不会因未选择新目标而自动重装。安装核心或本地中转前，脚本先校验管理员 IP，再预览已有组件、软件包、配置、服务及防火墙影响，明确确认后才开始安装。管理员地址的中央 AllowList 也会旁路 AppSec；仅确认自己的实际管理来源。
+
+## 检查返回 2 怎么办
+
+`2` 不是脚本故障，通常表示“部署／证据不全”或“运行通过但实际拦截待验证”。先看结论和推荐下一步，再按用途区分：
+
+- `--status`、`--status-details`、`--status-json` 返回 `2`：若结论为“运行检查通过，实际拦截待验证”，按 `--status` 输出的下一步做外部拦截验证；若为“部署尚未完成”或“检查未完成，暂时无法判断”，查看详情并补齐缺失组件或读取条件，空日志先产生正常访问后再查。
+- `--relay-status`、`--relay-status-details`、`--relay-path` 返回 `2`：只取得静态或路径证据，仍需独立来源对照完成真实业务验证（`--verify-relay` / `--verify-relay-lifecycle`，`0` 表示人工确认通过，`1` 确认失败，`2` 未完成）。
+- `--diagnose-v2bx`、`--diagnose-v2bx-details` 返回 `2`：V2bX 专用攻击检测与外部连接拦截尚未验证；本检查只核对配置、运行证据和本地 Bouncer。
+- 只有 `summary.status`（或进程退出码）为 `1` 才表示已确认故障或读取失败；`0` 表示本次适用的运行检查与防护验证均已通过。
+
+不要为了让检查变绿而跳过外部对照或删除保护；每次只读检查都不会修改服务或规则。
+
+## 如何收集问题信息
+
+需要排查或反馈时，先保持只读，记录节点负责模式、系统发行版／架构、执行的命令及退出码，再提供脱敏后的证据：
+
+```bash
+# 简短结论（返回 0/1/2 与结论对应）
+sudo bash crowdbastion.sh --status
+
+# 完整只读技术详情（如需留存可重定向到私有文件）
+sudo bash crowdbastion.sh --status-details
+
+# 结构化结论（版本 1；可选只增字段 product_version、acceptance_summary）
+sudo bash crowdbastion.sh --status-json
+
+# 中转节点 / V2bX 节点对应详情入口
+sudo bash crowdbastion.sh --relay-status-details
+sudo bash crowdbastion.sh --diagnose-v2bx-details
+```
+
+交互检查页选择 `2` 可查看捕获的详情，选择 `4` 可导出权限为 `0600` 的脱敏报告（隐藏常见凭据、IP 与 URL；分享前仍需人工核对）。命令行详情可能包含主机名、路径和原始服务输出，分享前请先脱敏。
+
+常用日志位置（只读，按权限加 `sudo`）：
+
+- 检测服务：`journalctl -u crowdsec -n 50 --no-pager`，或核心日志 `/var/log/crowdsec.log`
+- 防火墙封禁服务：`journalctl -u crowdsec-firewall-bouncer -n 50 --no-pager`
+- 落地节点服务：`journalctl -u V2bX.service -n 50 --no-pager`（可用 `V2BX_UNIT` 覆盖）
+- 自动更新 Hub：`/var/log/crowdsec-1key-update.log`；配置修改备份位于 `/var/backups/crowdsec-1key/change.*`（0700，含凭据文件 0600，不要整体上传）
+
+更多只读工具：`--check-logs` 检查新增日志、漏采与重复采集；`--appsec-status` 查看网站请求检测日志、监听与运行状态；`--relay-bouncer-status` 核对远端中心连接；`--runtime-status` 比较源码与 cron 维护副本；`--check-clean` 检查残留。`--status-json` 的 `acceptance_summary` 只说明当前 A-02 现场验收基线开放，不代表本次检查通过。
 
 ## 日常维护与更新
 
