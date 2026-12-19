@@ -137,9 +137,9 @@ install_docker_web_bouncer() (
     log_info '安装官方固定版本 Bouncer；原 WAF 先执行，保留原日志钩子。'
     log_warn '本次新装采用安全优先：AppSec 与 LAPI 故障均拒绝（403），故障期间正常访客也可能被拒绝；已有允许缓存按原有效期到期。'
     confirm "为 ${NATIVE_NAME} 首次安装 Web Bouncer、接入 AppSec 并重载？" || return 0
-    curl -fL --retry 2 --connect-timeout 15 --max-time 120 \
+    curl -fL --proto '=https' --proto-redir '=https' --retry 2 --connect-timeout 15 --max-time 120 \
         https://github.com/crowdsecurity/cs-openresty-bouncer/releases/download/v1.2.3/crowdsec-openresty-bouncer.tgz -o "$work/bouncer.tgz" || return 1
-    curl -fL --retry 2 --connect-timeout 15 --max-time 120 \
+    curl -fL --proto '=https' --proto-redir '=https' --retry 2 --connect-timeout 15 --max-time 120 \
         https://github.com/ledgetech/lua-resty-http/archive/refs/tags/v0.17.1.tar.gz -o "$work/http.tgz" || return 1
     web_tool verify "$work/bouncer.tgz" "$work/http.tgz" || return 1
     local credentials api_url

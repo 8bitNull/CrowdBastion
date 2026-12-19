@@ -48,7 +48,7 @@ remote_bouncer_release() {
     local stage="$1" arch asset digest archive unpack
     case "$(uname -m)" in x86_64) arch=amd64 ;; aarch64|arm64) arch=arm64 ;; *) log_err 'Bouncer-only 安装仅支持 amd64/arm64。'; return 1 ;; esac
     asset="crowdsec-firewall-bouncer-linux-${arch}.tgz"
-    curl -fLsS --connect-timeout 10 --max-time 60 "https://api.github.com/repos/crowdsecurity/cs-firewall-bouncer/releases/tags/v0.0.36" -o "$stage/release.json" || return 1
+    curl -fLsS --proto '=https' --proto-redir '=https' --connect-timeout 10 --max-time 60 "https://api.github.com/repos/crowdsecurity/cs-firewall-bouncer/releases/tags/v0.0.36" -o "$stage/release.json" || return 1
     digest=$(python3 - "$stage/release.json" "$asset" <<'PY'
 import json,re,sys
 items=[x for x in json.load(open(sys.argv[1]))['assets'] if x['name']==sys.argv[2]]
@@ -57,7 +57,7 @@ print(items[0]['digest'].split(':')[1])
 PY
     ) || { log_err '官方 release 元数据缺少可信 SHA256，拒绝安装。'; return 1; }
     archive="$stage/bouncer.tgz"
-    curl -fLsS --connect-timeout 10 --max-time 120 "https://github.com/crowdsecurity/cs-firewall-bouncer/releases/download/v0.0.36/${asset}" -o "$archive" || return 1
+    curl -fLsS --proto '=https' --proto-redir '=https' --connect-timeout 10 --max-time 120 "https://github.com/crowdsecurity/cs-firewall-bouncer/releases/download/v0.0.36/${asset}" -o "$archive" || return 1
     printf '%s  %s\n' "$digest" "$archive" | sha256sum -c - >/dev/null || return 1
     unpack="$stage/unpack"
     mkdir "$unpack" || return 1
