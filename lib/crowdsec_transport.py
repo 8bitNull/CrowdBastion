@@ -78,6 +78,13 @@ def main(args):
             raise ValueError('私有端点登记必须为容器名称映射')
         if name not in data:
             sys.exit(2)
+    elif action == 'networks':
+        data = json.loads(Path(args[0]).read_text())[0]
+        for network in data['NetworkSettings']['Networks'].values():
+            identity = network['NetworkID']
+            if len(identity) != 64 or any(value not in '0123456789abcdef' for value in identity):
+                raise ValueError('Docker network ID 无效')
+            print(identity)
     elif action == 'listeners':
         planned, listeners = args
         data = read_state(planned)

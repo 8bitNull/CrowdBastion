@@ -5,18 +5,7 @@ transport_tool() { python3 "${SCRIPT_DIR}/lib/crowdsec_transport.py" "$@"; }
 transport_inspect() {
     local container="$1" work="$2" networks
     docker inspect "$container" > "$work/inspection" || return 1
-    networks=$(python3 - "$work/inspection" <<'PY'
-import json
-from pathlib import Path
-import sys
-data = json.loads(Path(sys.argv[1]).read_text())[0]
-for network in data['NetworkSettings']['Networks'].values():
-    identity = network['NetworkID']
-    if len(identity) != 64 or any(value not in '0123456789abcdef' for value in identity):
-        raise ValueError('Docker network ID 无效')
-    print(identity)
-PY
-    ) || return 1
+    networks=$(python3 "${SCRIPT_DIR}/lib/crowdsec_transport.py" networks "$work/inspection") || return 1
     local identities=()
     mapfile -t identities <<< "$networks"
     [[ -n "$networks" ]] || return 1

@@ -287,6 +287,10 @@ def main(args):
     elif action == 'webui-port':
         data = read(args[0])
         print(data['services']['crowdsec-web-ui'].get('environment', {}).get('CONFIG_SERVER_PORT', 3000))
+    elif action == 'webui-owns-port':
+        pids = set(re.findall(r'^\s*(\d+)\s*$', args[0], re.M))
+        owners = set(re.findall(r'pid=(\d+)', args[1]))
+        return 0 if owners and owners <= pids else 1
     elif action == 'runtime-logs':
         kind, mounts_file, effective_file, destination = args
         mounts = json.loads(Path(mounts_file).read_text())

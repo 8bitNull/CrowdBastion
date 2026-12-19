@@ -49,30 +49,15 @@ remote_bouncer_release() {
     case "$(uname -m)" in x86_64) arch=amd64 ;; aarch64|arm64) arch=arm64 ;; *) log_err 'Bouncer-only 安装仅支持 amd64/arm64。'; return 1 ;; esac
     asset="crowdsec-firewall-bouncer-linux-${arch}.tgz"
     curl -fLsS --proto '=https' --proto-redir '=https' --connect-timeout 10 --max-time 60 "https://api.github.com/repos/crowdsecurity/cs-firewall-bouncer/releases/tags/v0.0.36" -o "$stage/release.json" || return 1
-    digest=$(python3 - "$stage/release.json" "$asset" <<'PY'
-import json,re,sys
-items=[x for x in json.load(open(sys.argv[1]))['assets'] if x['name']==sys.argv[2]]
-if len(items)!=1 or not re.fullmatch('sha256:[0-9a-f]{64}',items[0].get('digest') or ''): sys.exit(1)
-print(items[0]['digest'].split(':')[1])
-PY
-    ) || { log_err '官方 release 元数据缺少可信 SHA256，拒绝安装。'; return 1; }
+    digest=$(python3 "${SCRIPT_DIR}/lib/crowdsec_remote_bouncer_release.py" digest "$stage/release.json" "$asset") ||
+        { log_err '官方 release 元数据缺少可信 SHA256，拒绝安装。'; return 1; }
     archive="$stage/bouncer.tgz"
     curl -fLsS --proto '=https' --proto-redir '=https' --connect-timeout 10 --max-time 120 "https://github.com/crowdsecurity/cs-firewall-bouncer/releases/download/v0.0.36/${asset}" -o "$archive" || return 1
     printf '%s  %s\n' "$digest" "$archive" | sha256sum -c - >/dev/null || return 1
     unpack="$stage/unpack"
     mkdir "$unpack" || return 1
     # Extract only expected regular release files; no archive paths/links run.
-    if ! python3 - "$archive" "$unpack" <<'PY'
-import pathlib,sys,tarfile
-wanted=['crowdsec-firewall-bouncer','config/crowdsec-firewall-bouncer.yaml']
-with tarfile.open(sys.argv[1]) as tar:
- for suffix in wanted:
-  member=tar.getmember('crowdsec-firewall-bouncer-v0.0.36/'+suffix)
-  if not member.isfile() or member.size>100*1024*1024: sys.exit(1)
-  path=pathlib.Path(sys.argv[2])/pathlib.Path(suffix).name
-  path.write_bytes(tar.extractfile(member).read())
-PY
-    then return 1; fi
+    if ! python3 "${SCRIPT_DIR}/lib/crowdsec_remote_bouncer_release.py" unpack "$archive" "$unpack"; then return 1; fi
     mkdir -p "$(dirname "$REMOTE_CONFIG")" "$(dirname "$REMOTE_BINARY")" "$(dirname "$REMOTE_UNIT")" || return 1
     install -m 0755 "$unpack/crowdsec-firewall-bouncer" "$REMOTE_BINARY" || return 1
     # shellcheck disable=SC2016
