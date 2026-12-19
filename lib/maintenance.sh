@@ -292,3 +292,106 @@ check_protection_evidence() (
     health_event web unknown
     return 1
 )
+
+smart_audit_and_optimize() (
+    if [[ "${MAINTENANCE_LOCK_HELD:-}" != true ]]; then locked_operation smart_audit_and_optimize "$@"; return $?; fi
+    load_node_roles || { log_err '用途配置无法读取；请先检查或重新选择用途。'; return 1; }
+    local optimize_web=true
+    # shellcheck disable=SC2031 # NODE_ROLES is loaded right above in this subshell; other subshell writes cannot reach it
+    if [[ -n "$NODE_ROLES" ]] && ! node_has_role web && ! node_web_deployed; then
+        optimize_web=false
+    fi
+    # shellcheck disable=SC2034 # dynamically scoped manager transaction callbacks
+    CORE_CONFIG_TRACKING=true
+    CORE_CONFIG_PENDING=false
+    require_core || return 1
+    printf '\n资源概况:\n'
+    free -m
+    df -h /
+    check_health_status || true
+    local answer item rules=false logs=false metrics=false operation=reload
+    local backup_ready=false committed=false core_apply_started=false
+    local CORE_RULES_CHANGED=false
+    local paths=() selected=()
+    log_info '逐项选择基础修复（默认不选），选择完成后还需确认执行。'
+    for item in rules logs metrics; do
+        if [[ "$item" == logs && "$optimize_web" == false ]]; then
+            log_info '不适用：当前用途无托管网站，跳过 HTTP/AppSec 修复；独立网站仍可使用网站专项命令。'
+            continue
+        fi
+        case "$item" in
+            rules) prompt answer '补齐基础日志检测集合？[y/N]: ' || return 0 ;;
+            logs) prompt answer '修复 HTTP 日志采集？[y/N]: ' || return 0 ;;
+            metrics) prompt answer '启用 loopback 指标（保留现有端口）？[y/N]: ' || return 0 ;;
+        esac
+        case "$answer" in
+            y|Y) printf -v "$item" '%s' true ;;
+            n|N|'') ;;
+            *) log_err '请输入 y 或 n；本次修复未执行。'; return 1 ;;
+        esac
+    done
+    if [[ "$rules" == false && "$logs" == false && "$metrics" == false ]]; then
+        log_info '未选择修复项目，保持诊断结果。'
+        return 0
+    fi
+    require_yaml || return 1
+    # shellcheck disable=SC2329 # invoked by EXIT trap
+    optimize_exit() {
+        local result=$? config_restored=true restore_needed=false
+        trap - EXIT INT TERM
+        if [[ "$backup_ready" == true && "$committed" != true && "$CORE_CONFIG_PENDING" == true ]]; then
+            restore_needed=true
+            restore_config_change || { config_restored=false; log_err '所选配置恢复失败，请使用修改前备份手工恢复。'; }
+        fi
+        local hub_restored=true
+        hub_abort no-load || hub_restored=false
+        if [[ "$restore_needed" == true && "$hub_restored" == true && "$config_restored" == true ]]; then
+            if [[ "$core_apply_started" == true ]]; then
+                if ! crowdsec -t || ! systemctl restart crowdsec || ! systemctl is-active --quiet crowdsec; then
+                    log_err '原配置服务恢复失败，请手工核验。'
+                fi
+            fi
+        fi
+        cleanup_log_repair
+        exit "$result"
+    }
+    trap optimize_exit EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    if [[ "$rules" == true ]]; then selected+=('补齐基础日志检测集合（保留自定义/AppSec）'); fi
+    if [[ "$logs" == true ]]; then
+        prepare_log_repair || return 1
+        selected+=("修复 HTTP 日志采集：待调整 ${LOG_REPAIR_COUNT} 项")
+        if [[ "$LOG_REPAIR_COUNT" != 0 ]]; then paths+=("$LOG_REPAIR_FILE" "$LOG_PRESET_FILE"); fi
+    fi
+    if [[ "$metrics" == true ]]; then
+        selected+=('启用 loopback 指标（保留现有端口）')
+        paths+=("${CS_DIR}/config.yaml" "${CS_DIR}/config.yaml.local")
+    fi
+    printf '\n本次选择的修复项目：\n'
+    printf '  - %s\n' "${selected[@]}"
+    log_info '配置写入前备份；校验后统一加载，无变化时跳过加载。'
+    if [[ "$rules" == true ]]; then log_info '基础集合使用 Hub 事务，配置校验或加载失败时尝试恢复规则及下载数据。'; fi
+    confirm '仅应用上述所选项目？' || return 0
+    environment_change_guard || return $?
+    begin_config_change "${paths[@]}" || return 1
+    backup_ready=true
+    if [[ "$metrics" == true ]]; then enable_prometheus_metrics || return 1; fi
+    if [[ "$logs" == true ]]; then apply_staged_log_repair || return 1; fi
+    if [[ "$rules" == true ]]; then
+        install_baseline_collections || return $?
+    fi
+    # File changes require restart; rules alone only require reload.
+    if CORE_RULES_CHANGED=false config_change_needed; then operation=restart; fi
+    core_apply_started=true
+    if ! apply_core_config "$operation"; then
+        # apply_core_config already attempts configuration/service restoration.
+        backup_ready=false
+        return 1
+    fi
+    committed=true
+    log_succ '已完成所选基础修复并校验配置；请求识别与实际防护仍需分别核验。'
+    if [[ "$logs" == true ]]; then log_info '日志采集请通过新增访问与 cscli metrics 核验。'; fi
+    log_info 'SQLite WAL 可使用 --enable-wal，在确认数据库位于本地磁盘后启用官方 db_config.use_wal。'
+    log_info '上游不确定时先用 --diagnose-real-ip 或菜单 [4] → [4] → [2] → [3] 选择目标并只读诊断；确认代理后再用 --repair-real-ip 修复。'
+)

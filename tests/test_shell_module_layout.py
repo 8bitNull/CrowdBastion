@@ -33,6 +33,10 @@ WEBUI_FUNCTIONS = (
 )
 WEBUI_SOURCE_LINE = 'source "${SCRIPT_DIR}/lib/webui.sh"'
 MAINTENANCE_SOURCE_LINE = 'source "${SCRIPT_DIR}/lib/maintenance.sh"'
+MAINTENANCE = ROOT / 'lib' / 'maintenance.sh'
+MAINTENANCE_LOCK_LINE = "MAINTENANCE_LOCK='/run/lock/crowdsec-1key.lock'"
+CORE_RULES_CHANGED_LINE = 'CORE_RULES_CHANGED=false'
+SMART_AUDIT_FUNCTION = 'smart_audit_and_optimize'
 HUB_MAINTENANCE = ROOT / 'lib' / 'hub_maintenance.sh'
 HUB_RULES_FUNCTIONS = (
     'manage_waf_rules', 'manage_rule_installation', 'manage_rule_updates',
@@ -210,6 +214,26 @@ class HubCollectionsModuleLayout(unittest.TestCase):
             self.assertNotIn(name, found)
         self.assertIn('# shellcheck source=lib/hub_maintenance.sh\n' + HUB_MAINTENANCE_SOURCE_LINE, text)
         self.assertEqual(text.count(HUB_MAINTENANCE_SOURCE_LINE), 1)
+
+
+class MaintenanceOptimizeModuleLayout(unittest.TestCase):
+    def test_module_defines_smart_audit_and_optimize_once(self):
+        self.assertTrue(MAINTENANCE.is_file())
+        text = MAINTENANCE.read_text(encoding='utf-8')
+        found = all_definitions(text)
+        self.assertIn(SMART_AUDIT_FUNCTION, found)
+        self.assertEqual(len(re.findall(r'^' + re.escape(SMART_AUDIT_FUNCTION) + r'\(\) \(', text, re.M)), 1)
+
+    def test_main_sources_module_without_defining_smart_audit_and_optimize(self):
+        text = MAIN.read_text(encoding='utf-8')
+        found = all_definitions(text)
+        self.assertNotIn(SMART_AUDIT_FUNCTION, found)
+        self.assertEqual(text.count(MAINTENANCE_SOURCE_LINE), 1)
+        self.assertEqual(text.count(MAINTENANCE_SOURCE_LINE + '\n'), 1)
+        self.assertEqual(len(re.findall(r'^' + re.escape(MAINTENANCE_LOCK_LINE) + r'$', text, re.M)), 1)
+        self.assertEqual(len(re.findall(r'^' + re.escape(CORE_RULES_CHANGED_LINE) + r'$', text, re.M)), 1)
+        self.assertLess(text.index(MAINTENANCE_LOCK_LINE), text.index(MAINTENANCE_SOURCE_LINE))
+        self.assertLess(text.index(CORE_RULES_CHANGED_LINE), text.index(MAINTENANCE_SOURCE_LINE))
 
 
 if __name__ == '__main__':
