@@ -1,12 +1,19 @@
 # 验收与证据索引
 
+## 当前状态（2026-11-07 基线）
+
+- **当前基线**：提交 `4bb7d7e`（2026-11-07），完整回归 1,846 项严格零跳过通过（原有 1,828 项全部保留，新增 18 项），产品代码保持原基线。
+- **开放阻断项**：A-02「当前版本的现场业务闭环未验收」仍开放，逐项关闭条件、最小证据与状态见 [A-02 现场验收清单](acceptance-checklist.md)；A-01「真实内核／容器链路验收条件不足」已关闭，证据见 [2026-11-07 真实内核与 Docker 链路验证](2026-11-07-kernel-docker-validation.md)。
+- **最新验收报告**：[2026-11-07 真实内核与 Docker 链路验证](2026-11-07-kernel-docker-validation.md)（隔离客机真实 nftables／iptables 各 12 项、Docker 相关 8 项及 daemon 重启续封与内核自然到期复验）；收敛前基线与阻断项见 [2026-11-07 功能回归与阻断项](2026-11-07-functional-regression.md)。
+- **历史报告阅读说明**：本目录报告记录各自日期、版本、环境和范围的结果，历史“通过”不代表当前版本已在目标 VPS／公网完成验收。报告中的“本地归档”路径（原始输出、一次性脚本、旧源码快照和校验清单）仅在原作者工作区可用，不随新克隆分发，发布范围见 [仓库发布范围](../repository-layout.md)。失败轮次与历史证据保留原文。
+
 远程仓库保留脱敏后的报告与结论；原始输出、一次性脚本、旧源码快照和校验清单在原路径仅保留于本地。报告中的“本地归档”路径不随新克隆分发，发布范围与测试依赖例外见 [仓库发布范围](../repository-layout.md)。
 
 历史通过只说明指定程序、配置和环境；失败轮次与后续对照一起在本地保留。归档脚本可能引用临时实验环境，复现条件以报告为准。
 
 ## 2026-11-07 真实内核与 Docker 链路
 
-[隔离客机实测、验证工具收敛及失败记录](2026-11-07-kernel-docker-validation.md)：真实 nftables／iptables 各 12 项、Docker 相关 8 项通过，另完成 daemon 重启后的双栈 TCP／UDP 续封及内核自然到期复验。新增验收入口、namespace 描述符保护、后代进程回收和超时证据保留；完整回归 1,846 项严格零跳过通过，产品文件保持不变。指定 VPS／公网与生产自动恢复仍需另行验收。
+[隔离客机实测、验证工具收敛及失败记录](2026-11-07-kernel-docker-validation.md)：真实 nftables／iptables 各 12 项、Docker 相关 8 项通过，另完成 daemon 重启后的双栈 TCP／UDP 续封及内核自然到期复验。新增验收入口、namespace 描述符保护、后代进程回收和超时证据保留；完整回归 1,846 项严格零跳过通过，产品文件保持不变。指定 VPS／公网与生产自动恢复仍需另行验收，逐项关闭条件见 [A-02 现场验收清单](acceptance-checklist.md)。
 
 ## 2026-11-07 功能回归与阻断项
 
@@ -135,5 +142,74 @@
 | [RPM／ARM systemd 历史验收](2026-10-12-rpm-arm-systemd-acceptance.md) | 原 Task 2 报告；当时的客机结果、失败与复现条件 |
 | [ARM64 后续核查](2026-10-12-arm64-followup.md) | 原生架构与模拟证据边界 |
 | [远端 Bouncer 验证](2026-10-12-remote-bouncer-validation.md) | 中心同步、执行层与恢复 |
+
+## 未索引历史报告（2026-10-19 至 2026-11-04）
+
+以下报告此前未被本索引、[文档索引](../README.md)、[验证记录](../verification.md) 或 [仓库 README](../../readme.md) 引用，按日期与主题补录。每条保留原报告，不改变其结论与证据边界；多数报告依赖的“本地归档”仅在原作者环境可用。`2026-10-20-telegram-plain-cards.md` 引用的文案草稿 `../2026-10-20-telegram-card-copy-draft.md` 属于仅本地保留的草稿，不随仓库分发，该报告本身作为上线验收记录保留索引。
+
+### 2026-10-19 现场检查、整改与脚本复审
+
+- [2026-10-19 真实 VPS 只读验收](2026-10-19-vps-readonly-acceptance.md)：首次授权 SSH 只读检查；运行检查通过，但完整生产验收未放行，受控流量拦截与恢复未验证。
+- [2026-10-19 Bouncer 实际执行验证](2026-10-19-bouncer-enforcement.md)：受控 IPv4／IPv6 INPUT 路径短时封禁与连接对照；公网线路、CDN 与攻击检测覆盖另列。
+- [2026-10-19 Bouncer 第二轮复审](2026-10-19-bouncer-rereview.md)：发现 AppSec 调用失败与 `passthrough` 放行线索；此前 INPUT 封禁测试仍成立但不能证明网站无漏防。
+- [2026-10-19 AppSec 后续定位与首个改动建议](2026-10-19-appsec-followup.md)：重复规则更新任务触发重载导致 AppSec 短暂失听；只读调查未修改配置。
+- [2026-10-19 已确认整改与验收](2026-10-19-remediation.md)：停用三条重复更新 cron 并发布故障拒绝分支 HTTP 状态修正；当时故障策略仍为 `passthrough`。
+- [2026-10-19 AppSec 故障策略切换为 deny](2026-10-19-appsec-failure-deny.md)：确认后将托管 Web Bouncer 的 `APPSEC_FAILURE_ACTION` 从 `passthrough` 切换为 `deny`。
+- [2026-10-19 脚本复审与修复](2026-10-19-script-review.md)：多轮复审与修复记录；改动保留在工作区，未提交或部署。
+- [Web Bouncer 执行证据与 TG 核验验收](2026-10-19-execution-evidence.md)：部署真实 Web 拒绝回执与“执行核验／刷新执行核验”按钮；后续故障策略切换为 `deny`。
+- [2026-10-19 第二台 VPS 只读检查](2026-10-19-second-vps-readonly-acceptance.md)：发现资源拥塞与有效本地封禁未入集合；服务运行不等于防护完整有效。
+- [2026-10-19 第二台 VPS 防护整改及验收](2026-10-19-second-vps-remediation.md)：修复可重复触发的封禁续期缺口并为高成本筛选请求增加总预算。
+- [2026-10-19 第二台 VPS 防护设置专项复审](2026-10-19-second-vps-bouncer-rereview.md)：只读复审发现检测规则与流量不匹配、防火墙集合缺口待追查。
+- [2026-10-19 第二台 VPS AppSec 故障策略更正](2026-10-19-second-vps-appsec-failure-policy.md)：将生产 Web Bouncer 故障策略从 `passthrough` 更正为 `deny` 并验收。
+- [2026-10-19 新增 VPS 只读检查（第三台）](2026-10-19-third-vps-readonly-acceptance.md)：变更前快照；发现 6 个站点日志未纳入采集。
+- [2026-10-19 第三台 VPS 优化与故障拒绝验收](2026-10-19-third-vps-remediation-acceptance.md)：启用 AppSec 与 LAPI 故障拒绝（403）、补齐 6 站点采集并合并 Hub 更新任务。
+
+### 2026-10-20 至 2026-10-21 Telegram、重载证据与脚本复审
+
+- [2026-10-20 脚本复审：重载证据、事务中断与启动程序检查](2026-10-20-script-rereview-fixes.md)：修复复审确认的三项问题；隔离目录完成，未部署 VPS。
+- [2026-10-20 Nginx worker 重生误报修复与复审](2026-10-20-nginx-respawn-fix.md)：修复 master 拒绝 Lua 初始化后旧 worker 自动重生导致的策略误报；真实双 worker 回归。
+- [2026-10-20 3×3 Telegram 主菜单核对与刷新](2026-10-20-telegram-menu-refresh.md)：核对 VPS 机器人及 7 个 helper 与工作区一致；未重复覆盖文件。
+- [2026-10-20 新版 Telegram 九宫格部署与验收](2026-10-20-telegram-menu-release.md)：将九宫格重构版本部署至目标 VPS 并重启机器人。
+- [2026-10-20 Telegram 执行核验更新整理与发布前验证](2026-10-20-telegram-evidence-publication.md)：以 `main` 的 `8b45528` 为基线整理代码、测试与审计材料，无产品行为修改。
+- [2026-10-20 TG 执行核验反馈：VPS 只读复核](2026-10-20-telegram-execution-interpretation.md)：对“某来源无 Web 拒绝回执”的解释做证据边界补充。
+- [2026-10-20 TG 执行核验文案与防火墙集合同步上线验收](2026-10-20-telegram-evidence-copy.md)：部署文案优化、独立日志统计与只读防火墙集合同步并复核。
+- [2026-10-20 TG 核验上线后的复审](2026-10-20-telegram-evidence-review.md)：上线后首轮复审；后续修正见第二、第三轮。
+- [2026-10-20 TG 执行核验再次复审](2026-10-20-telegram-evidence-second-review.md)：修正 `set-only` 集合选择及空名称默认值兼容。
+- [2026-10-20 TG 执行核验第三轮复审](2026-10-20-telegram-evidence-third-review.md)：线上复核结论与次要发现。
+- [2026-10-20 Telegram 精简卡片上线验收](2026-10-20-telegram-plain-cards.md)：将用户批准的精简文案部署至 VPS；引用文案草稿仅本地保留。
+- [2026-10-20 Telegram 更新与真实 API 验收](2026-10-20-telegram-live-upgrade.md)：真实 `getMe`／`sendMessage`／`editMessageText` 与回执验证；按钮回调与命令交互未确认。
+- [2026-10-21 Telegram 重启限流等待复核](2026-10-21-telegram-restart-backoff-verification.md)：核对轮询 429 `retry_after` 修复与重启等待行为。
+
+### 2026-10-30 脚本全面复审与修复
+
+- [2026-10-30 脚本全面复审](2026-10-30-script-review.md)：审查基线 `d31e3a2`；发现 7 项问题（1 项 P1、6 项 P2），仅新增审查证据。
+- [2026-10-30 脚本循环复审与修复](2026-10-30-script-fixes.md)：按复审发现修改代码并继续复审重载、事务回滚和跨功能配置边界；全部使用临时目录与模拟命令。
+
+### 2026-11-03 导航重构、测试收敛与现场维护
+
+- [2026-11-03 ForwardX 场景：挂链去重与 iptables/ipset 验收向导](2026-11-03-forwardx-firewall.md)：统一 Bouncer 挂链生成，补齐默认 iptables/ipset 后端入口验收及生命周期向导。
+- [2026-11-03 ForwardX 脚本改动：再次循环复审与修复](2026-11-03-forwardx-firewall-review.md)：对上一批挂链与验收向导改动独立复审与修复，无 SSH 或部署。
+- [2026-11-03 导航优化、行为保持与渐进重构](2026-11-03-incremental-refactor.md)：小幅提取与复审盲区处理，不更换菜单框架与防火墙算法。
+- [2026-11-03 官方 Web 归档依赖补齐与定向验证](2026-11-03-official-web-archive-validation.md)：补跑此前因缺少官方归档跳过的 45 项集成回归，全部通过。
+- [2026-11-03 优化事务测试的诊断边界收敛](2026-11-03-optimizer-test-isolation.md)：仅改测试与文档，收敛优化事务测试诊断边界。
+- [2026-11-03 追加循环复审记录](2026-11-03-script-review-cycles.md)：交付后两轮独立复审与隔离实验，未发现新的可确认缺陷。
+- [2026-11-03 测试分层与公共夹具收敛](2026-11-03-test-consolidation.md)：测试分层、公共夹具与逐项耗时统计，仅改测试基础设施与文档。
+- [2026-11-03 工作流重复等待优化](2026-11-03-test-wait-optimization.md)：仅修改测试和文档，未改生产文件与默认夹具。
+- [192.0.2.10：CrowdSec 与 ForwardX realm 部署、网络调整和验收](2026-11-03-vps144-forwardx.md)：公钥登录目标 VPS 完成部署与本文范围验收。
+- [192.0.2.10：循环复审与修复](2026-11-03-vps144-forwardx-review.md)：三轮复审修复静态规则恢复失败路径与信号清理竞态并现场复验。
+- [192.0.2.17：realm 与 CrowdSec 防护检查](2026-11-03-vps179-realm.md)：只读核查运行状态、realm 配置、日志、采集与防火墙。
+- [VPS179：ForwardX realm 防护优化交付](2026-11-03-vps179-realm-optimize.md)：现场应用、独立脚本复核、隔离封禁验收及清理。
+- [VPS179 realm 优化：循环复审与修复](2026-11-03-vps179-realm-optimize-review.md)：三轮检查修复回退工具失败清理并现场复验；生产服务未重启。
+- [VPS216 AnyTLS 维护执行结果](2026-11-03-vps216-anytls.md)：AnyTLS 维护与事务记录；后续 TCP 重配另见下文。
+- [192.0.2.19 排查方向复核](2026-11-03-vps216-direction-review.md)：只读查询配置、服务、决策与内核集合，未修改远端。
+- [VPS216：查阅内核原理后重新配置 TCP](2026-11-03-vps216-tcp-retune.md)：按内核原理重新配置 TCP 并回退旧尝试；未执行生产回退演练。
+- [VPS216 TCP 配置循环复审与修复](2026-11-03-vps216-tcp-review.md)：两轮复审、材料补齐、隔离转发顺序验证与线上复验；未执行生产回退演练。
+- [192.0.2.27：CrowdBastion 部署适配性只读检查](2026-11-03-vps82-readonly.md)：小内存旧系统适配性结论，推荐远端 Bouncer-only，未安装。
+- [192.0.2.27：三轮复审与 sysctl 最小修复](2026-11-03-vps82-repair-review.md)：修复已确认的 sysctl 持久配置错误并复验。
+
+### 2026-11-04 全量严格验收与专项依赖
+
+- [2026-11-04 全量严格零跳过验收](2026-11-04-full-strict-validation.md)：1,669 项全部通过、零跳过，报告 `accepted=true`。
+- [2026-11-04 剩余 44 项专项依赖与验证](2026-11-04-specialist-dependency-validation.md)：补齐并实际执行剩余 44 项专项测试，全部通过。
 
 更多历史记录与测试方法见 [验证记录](../verification.md)，运维入口见 [文档索引](../README.md)。证据目录的哈希清单用于核对归档内容；不随文档整理移动或改写原始数据。

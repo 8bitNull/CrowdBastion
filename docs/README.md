@@ -14,6 +14,7 @@
 | [日志与真实 IP 排查](detection-guide.md) | 来源信任、采集与解析、AllowList、防火墙核查 |
 | [管理与维护](management-guide.md) | WebUI、Telegram、Hub 更新和恢复 |
 | [自定义 Telegram 机器人](2026-10-13-custom-telegram-bot.md) | 可选交互查询与迁移回滚 |
+| [Telegram 查询卡片与实际拦截证据](2026-10-13-telegram-query-cards.md) | 封禁决策、站点体检卡片及 Bouncer 实际拦截证据说明 |
 | [Telegram 分级降噪](telegram-noise-control.md) | 普通汇总、紧急提醒、确认与恢复、持久化队列 |
 | [选定入口端口策略](port-policy.md) | 私有 JSON、SSH 保护、双栈 host/Docker 原始目标端口、暂存与回退 |
 | [可选 TCP 配置与归属](network-configuration.md) | 链接别名、loader 优先级、内核默认值恢复及实际吞吐边界 |
@@ -35,7 +36,7 @@
 
 ## 验收、历史与计划
 
-2026-11-07 [功能回归与阻断项](audit/2026-11-07-functional-regression.md)记录收敛前的 1,828 项回归；[真实内核与 Docker 链路验收](audit/2026-11-07-kernel-docker-validation.md)记录后续 nftables／iptables 各 12 项、Docker 相关 8 项及重启后的续封与自然到期复验。新增验证工具后的完整回归为 1,846 项严格零跳过通过；指定 VPS／公网业务闭环仍待验收。
+2026-11-07 [功能回归与阻断项](audit/2026-11-07-functional-regression.md)记录收敛前的 1,828 项回归；[真实内核与 Docker 链路验收](audit/2026-11-07-kernel-docker-validation.md)记录后续 nftables／iptables 各 12 项、Docker 相关 8 项及重启后的续封与自然到期复验。新增验证工具后的完整回归为 1,846 项严格零跳过通过；指定 VPS／公网业务闭环仍待验收，现场验收模板见 [A-02 现场验收清单](audit/acceptance-checklist.md)。
 
 2026-11-04 [智能首页与任务流程交付](audit/2026-11-04-intelligent-user-flow.md)记录新首页、业务目标、推荐与续办；[循环复审记录](audit/2026-11-04-intelligent-flow-review.md)汇总六轮修复及完整回归边界。
 

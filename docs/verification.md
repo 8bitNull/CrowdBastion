@@ -1,6 +1,8 @@
 # 使用流程与官方配置验证记录
 
-当前源码回归见 [2026-11-07 真实内核与 Docker 链路验收](audit/2026-11-07-kernel-docker-validation.md)：1,846 项严格零跳过通过，原有 1,828 项全部保留；隔离客机另完成 nftables／iptables 各 12 项、Docker 相关 8 项及 daemon 重启后的续封和内核自然到期复验。各类证据分开记录，指定 VPS／公网业务闭环仍待验收。收敛前基线与阻断项见[功能回归记录](audit/2026-11-07-functional-regression.md)。
+当前源码回归见 [2026-11-07 真实内核与 Docker 链路验收](audit/2026-11-07-kernel-docker-validation.md)：1,846 项严格零跳过通过，原有 1,828 项全部保留；隔离客机另完成 nftables／iptables 各 12 项、Docker 相关 8 项及 daemon 重启后的续封和内核自然到期复验。各类证据分开记录，指定 VPS／公网业务闭环仍待验收，现场验收条件见 [A-02 现场验收清单](audit/acceptance-checklist.md)。收敛前基线与阻断项见[功能回归记录](audit/2026-11-07-functional-regression.md)。
+
+历史章节中的测试数字为当时结果，当前基线以顶部为准；历史报告正文与失败记录保持原样。
 
 2026-10-20 的源码整合见 [仓库整合验收](audit/2026-10-20-repository-consolidation.md)：1047 项回归，1026 通过、21 可选跳过、0 失败；16 项跳过的官方 Telegram 检查另行补验通过。实际运行时覆盖 18 项 Nginx/Lua 测试；其余 5 项可选依赖检查未运行。该轮只同步仓库，未部署 VPS。
 
@@ -75,6 +77,8 @@ WebUI 的 host 网络监听范围由上游决定，脚本要求明确确认已�
 同日 Bridge 缺陷修复后完整回归 **251 项全部通过**。新增只读诊断覆盖已登记/未登记端点、网络重建、监听丢失/通配监听、损坏登记及 host 网络不受影响；失败传递至 AppSec 状态检查。实际 Docker internal bridge 的容器 `Gateway` 为空，修正为在 NetworkID、IPAM 网关与容器子网均匹配时接受；普通 bridge 不使用此回退。真实临时 Docker bridge 验证登记有效、未登记、网络记录失效和监听停止的诊断结果与只读性，并复查正常请求 200、AppSec 阻断 403、攻击未到业务后端。测试资源及临时规则均已清理。
 
 ## 已发现并处理的问题
+
+本节及下方“模拟用户操作”中的“菜单 8”为 2026-10-10 当时的主菜单编号（诊断、修复与基础配置优化），当前对应 `--optimize`、`--repair-logs` 及高级管理入口，见 [命令行参考](cli-reference.md)。
 
 | 原行为 | 当前行为 |
 | --- | --- |
@@ -207,7 +211,7 @@ python3 tests/verify_real_ip.py --metadata /path/to/openresty-packages-metadata
 
 ## 中转路径与隔离网络验收
 
-`--relay-path` / 菜单 `4 → 11` 只读采集本地 socket/NAT 与 Bouncer 引用；声明的节点角色不能替代来源和阻断实测。回归覆盖交互取消、EOF、端口选择、输出脱敏及 NAT 取反/不支持条件不被误报为正向证据。
+`--relay-path` / 菜单 `4 → 4 → 3 → 2` 只读采集本地 socket/NAT 与 Bouncer 引用；声明的节点角色不能替代来源和阻断实测。回归覆盖交互取消、EOF、端口选择、输出脱敏及 NAT 取反/不支持条件不被误报为正向证据。
 
 `tests/verify_relay_network.py` 将完整验收限制在私有网络和挂载命名空间，先检查两种隔离，再在私有 `/run` 创建客户端/后端子命名空间。回归还覆盖相同命名空间拒绝、缺少依赖返回结构化未验证、UDP 端口占用保护、SIGTERM 及嵌套进程回收、命名 DROP 计数器不混入普通处理计数。
 
@@ -309,7 +313,7 @@ ShellCheck 排除项对应 trap/间接函数调用与默认可选参数的已知
 
 ## V2bX 只读诊断第一阶段（2026-10-13）
 
-新增 `--diagnose-v2bx`、菜单 `4 → 12`、三个内核的配置/日志核查，以及按节点声明直连/中转/混合入口的条件性封禁位置。实际解析、来源信任和端到端阻断始终保持未验证。
+新增 `--diagnose-v2bx`、菜单 `4 → 12`（2026-10-13 当时编号；当前入口为菜单 `4 → 4 → 4 → 1`）、三个内核的配置/日志核查，以及按节点声明直连/中转/混合入口的条件性封禁位置。实际解析、来源信任和端到端阻断始终保持未验证。
 
 专项 **25 项通过**；完整回归 **646 项：626 通过、20 项按环境条件跳过，无失败**。Bash/Python 语法、ShellCheck（既有排除项）、已跟踪 diff 与新文件空白检查通过。独立审查的 scoped IPv6 输出、未解析 Include 默认地址、sing Disable、Hysteria2 未支持的 Log.Output、非普通 CrowdSec 配置阻塞均用失败回归复现后修复；另验证复用的 Bouncer INPUT/FORWARD 引用不会被解释为业务阻断。
 
@@ -330,7 +334,7 @@ git diff --check
 
 ## V2bX 日志观察第二阶段：离线部分（2026-10-13）
 
-新增 `--v2bx-log-check` 与菜单 `4 → 13`、固定字段日志投影、中转 CIDR 排除、显式时间依据、未安装的观察 parser/scenario 和官方临时引擎验证脚本。适配源码来自 V2bX 71277de 的替换依赖；样本为 synthetic/source-backed，未获取目标 VPS 真实日志。
+新增 `--v2bx-log-check` 与菜单 `4 → 13`（2026-10-13 当时编号；当前入口为菜单 `4 → 4 → 4 → 2`）、固定字段日志投影、中转 CIDR 排除、显式时间依据、未安装的观察 parser/scenario 和官方临时引擎验证脚本。适配源码来自 V2bX 71277de 的替换依赖；样本为 synthetic/source-backed，未获取目标 VPS 真实日志。
 
 独立审查核实并修复 Xray Trojan fallback 误分类，以及 `str.splitlines()` 对控制字符/Unicode separators 分行导致的伪造事件。两项新增回归在修正前出现预期失败，修正后通过。Xray Trojan 保持 fallback_candidate，Hysteria2 仅连接事件；不宣称三内核全部协议已有认证检测。
 
