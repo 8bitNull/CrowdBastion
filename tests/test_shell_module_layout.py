@@ -16,6 +16,10 @@ APPSEC_FUNCTIONS = (
     'appsec_default_listener_ready', 'appsec_containers',
     'diagnose_appsec_containers',
 )
+APPSEC_ACTION_FUNCTIONS = (
+    'link_docker_appsec', 'setup_appsec', 'check_appsec_status',
+    'verify_appsec', 'rollback_appsec_runtime', 'disable_appsec',
+)
 APPSEC_SOURCE_LINE = 'source "${SCRIPT_DIR}/lib/appsec_audit.sh"'
 HEALTH_SUMMARY = ROOT / 'lib' / 'health_summary.sh'
 HEALTH_SUMMARY_FUNCTIONS = ('check_web_health_status',)
@@ -70,6 +74,25 @@ class AppSecModuleLayout(unittest.TestCase):
         text = MAIN.read_text(encoding='utf-8')
         found = definitions(text)
         for name in APPSEC_FUNCTIONS:
+            self.assertNotIn(name, found)
+        self.assertIn('# shellcheck source=lib/appsec_audit.sh\n' + APPSEC_SOURCE_LINE, text)
+        self.assertEqual(text.count(APPSEC_SOURCE_LINE), 1)
+        self.assertLess(text.index('APPSEC_FILE='), text.index(APPSEC_SOURCE_LINE))
+
+
+class AppSecActionsModuleLayout(unittest.TestCase):
+    def test_module_exists_and_defines_moved_actions(self):
+        self.assertTrue(APPSEC.is_file())
+        text = APPSEC.read_text(encoding='utf-8')
+        found = all_definitions(text)
+        for name in APPSEC_ACTION_FUNCTIONS:
+            self.assertIn(name, found)
+            self.assertEqual(len(re.findall(r'^' + re.escape(name) + r'\(\) [({]', text, re.M)), 1)
+
+    def test_main_sources_module_instead_of_defining_actions(self):
+        text = MAIN.read_text(encoding='utf-8')
+        found = all_definitions(text)
+        for name in APPSEC_ACTION_FUNCTIONS:
             self.assertNotIn(name, found)
         self.assertIn('# shellcheck source=lib/appsec_audit.sh\n' + APPSEC_SOURCE_LINE, text)
         self.assertEqual(text.count(APPSEC_SOURCE_LINE), 1)
