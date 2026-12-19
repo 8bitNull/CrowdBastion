@@ -101,7 +101,9 @@ setup_custom_bot() (
         prompt chat 'Chat ID: ' && prompt admin '管理员用户 ID（正数）: ' &&
             prompt npm 'NPM 日志目录 [保留/默认]: ' && prompt endpoint 'HTTPS API 端点 [保留/默认]: ' || return 1
     else
-        custom_bot_owned && [[ -f "$CUSTOM_BOT_CONFIG" ]] || { log_err '请先配置本工具机器人。'; return 1; }
+        if ! { custom_bot_owned && [[ -f "$CUSTOM_BOT_CONFIG" ]]; }; then
+            log_err '请先配置本工具机器人。'; return 1
+        fi
         python3 "${SCRIPT_DIR}/lib/crowdsec_bot.py" --config "$CUSTOM_BOT_CONFIG" --check-config || return 1
     fi
     CUSTOM_BOT_WAS_ACTIVE=false CUSTOM_BOT_WAS_ENABLED=false
@@ -206,7 +208,9 @@ custom_bot_code_status() {
 
 update_custom_bot() {
     check_custom_bot_ownership || return 1
-    custom_bot_owned && [[ -f "$CUSTOM_BOT_CONFIG" ]] || { log_err '请先配置本工具机器人。'; return 1; }
+    if ! { custom_bot_owned && [[ -f "$CUSTOM_BOT_CONFIG" ]]; }; then
+        log_err '请先配置本工具机器人。'; return 1
+    fi
     local status=0
     custom_bot_code_status || status=$?
     [[ "$status" == 0 || "$status" == 2 ]] || return 1
