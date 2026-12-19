@@ -18,7 +18,8 @@
     "test_relay_iptables_acceptance",
     "test_relay_lifecycle",
     "test_relay_verification",
-    "test_remote_bouncer"
+    "test_remote_bouncer",
+    "test_doc_links"
   ],
   "integration": [
     "test_nginx_reload",

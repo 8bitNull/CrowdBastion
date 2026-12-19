@@ -5,7 +5,7 @@ import shlex
 import unittest
 
 import workflow_fixture as test_workflows
-from test_web_install import WAF, REMOTE_WAF
+from test_web_install import BOUNCER_ARCHIVE, HTTP_ARCHIVE, WAF, REMOTE_WAF
 
 
 class NativeWorkflows(unittest.TestCase):
@@ -14,7 +14,7 @@ class NativeWorkflows(unittest.TestCase):
     commands = test_workflows.WorkflowFixtureMixin.commands
 
     def fixture(self, extra=''):
-        if not Path('/tmp/crowdsec-official-openresty.tgz').exists():
+        if not BOUNCER_ARCHIVE.exists():
             self.skipTest('pinned official archives required')
         data = self.base/'web/data'
         (data/'conf').mkdir(parents=True)
@@ -45,8 +45,8 @@ while (($#)); do
  case "$1" in -o) out="$2"; shift;; http*) url="$1";; esac
  shift
 done
-if [[ "$url" == *lua-resty-http* ]]; then cp /tmp/crowdsec-http "$out";
-else cp /tmp/crowdsec-official-openresty.tgz "$out"; fi
+if [[ "$url" == *lua-resty-http* ]]; then cp '''+shlex.quote(str(HTTP_ARCHIVE))+''' "$out";
+else cp '''+shlex.quote(str(BOUNCER_ARCHIVE))+''' "$out"; fi
 }
 '''+extra
 

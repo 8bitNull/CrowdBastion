@@ -1,0 +1,128 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    # Nightly full run at 03:30 Asia/Shanghai (19:30 UTC).
+    - cron: '30 19 * * *'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  static:
+    name: Static checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Needed to diff pull requests / the last commit for whitespace.
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Bash syntax
+        run: |
+          for script in crowdbastion.sh lib/*.sh; do
+            bash -n "$script"
+          done
+      - name: Python compile
+        run: python3 -m py_compile lib/*.py tests/*.py tools/check-doc-links.py
+      - name: ShellCheck
+        run: |
+          if ! command -v shellcheck >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y shellcheck
+          fi
+          # Project exclusions for trap/indirect calls and defaulted optional
+          # arguments. Run at warning severity: current info-only SC2030/SC2031/
+          # SC2015 findings predate this gate and P0-1 must not change shell
+          # behaviour; the 2026-11-01 audit also recorded warning-level checks.
+          shellcheck -x -e SC2317,SC2329,SC2120,SC2119 -S warning crowdbastion.sh lib/*.sh
+      - name: Whitespace check
+        shell: bash
+        run: |
+          range=''
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            range="${{ github.event.pull_request.base.sha }}...HEAD"
+          elif [ "${{ github.event_name }}" = "push" ] && ! [[ "${{ github.event.before }}" =~ ^0+$ ]]; then
+            range="${{ github.event.before }}..HEAD"
+          elif [ "$(git rev-list --count HEAD)" -gt 1 ]; then
+            range=HEAD~1..HEAD
+          fi
+          if [ -n "$range" ]; then
+            git diff --check "$range"
+          else
+            git diff --check
+          fi
+      - name: Documentation relative links
+        run: python3 tools/check-doc-links.py
+
+  quick:
+    name: Quick regression
+    needs: static
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install test dependencies
+        run: python3 -m pip install -r tests/requirements.txt
+      - name: Run quick tier as root
+        run: |
+          # GitHub-hosted runners use the unprivileged `runner` user, while the
+          # CLI and transaction/lock/permission regressions require root
+          # (root checks, chown/chmod fixtures, privileged lock directories).
+          # Runners have passwordless sudo; `env "PATH=$PATH"` keeps the
+          # setup-python interpreter that has PyYAML installed.
+          sudo env "PATH=$PATH" PYTHONDONTWRITEBYTECODE=1 \
+            python3 tests/run_tests.py --tier quick --timings /tmp/quick-timings.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: quick-timings
+          path: /tmp/quick-timings.json
+          if-no-files-found: ignore
+
+  full:
+    name: Full regression (nightly/manual)
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    # Nightly is observational for now: the full suite includes official-plugin,
+    # Lua Nginx, pinned Web archive and gost modules that require fixed-version
+    # official resources not shipped in the repository (CROWDSEC_TEST_RELEASE,
+    # CROWDBASTION_TEST_NGINX/LUA_PREFIX, the OpenResty/lua-resty-http archives
+    # and GOST_TEST_BINARY). Missing resources skip instead of running, so
+    # --require-no-skips rejects the run; tighten this gate once pinned
+    # resources are provisioned reproducibly.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install test dependencies
+        run: |
+          python3 -m pip install -r tests/requirements.txt
+          python3 -m pip install -r tests/requirements-integration.txt
+          # Some tests invoke the system interpreter /usr/bin/python3 directly;
+          # it is separate from setup-python and needs PyYAML as well.
+          sudo apt-get update
+          sudo apt-get install -y python3-yaml
+      - name: Run full tier as root
+        run: |
+          # Same sudo/root rationale as the quick job: the unprivileged runner
+          # user cannot exercise root-only guards, ownership checks or locks.
+          sudo env "PATH=$PATH" PYTHONDONTWRITEBYTECODE=1 \
+            python3 tests/run_tests.py --tier full --require-no-skips
