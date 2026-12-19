@@ -3,13 +3,11 @@
 import hashlib
 import ipaddress
 import json
-import os
 from pathlib import Path
 import re
 import sys
-import tempfile
 
-from crowdsec_web import directives, mount_path, read_state, save_state
+from crowdsec_web import atomic_text, directives, mount_path, read_state, save_state
 
 FILE = 'crowdsec-1key-cloudflare-real-ip.conf'
 INCLUDES = ['/usr/local/openresty/nginx/conf/http.d/*.conf',
@@ -51,22 +49,6 @@ def sections(effective):
     yield '', parts[0]
     for index in range(1, len(parts), 2):
         yield parts[index], parts[index+1]
-
-
-def atomic_text(target, text, mode):
-    target = Path(target)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    metadata = target.stat() if target.exists() else target.parent.stat()
-    fd, temporary = tempfile.mkstemp(dir=target.parent)
-    try:
-        with os.fdopen(fd, 'w') as stream:
-            stream.write(text)
-        os.chmod(temporary, mode)
-        os.chown(temporary, metadata.st_uid, metadata.st_gid)
-        os.replace(temporary, target)
-    finally:
-        if os.path.exists(temporary):
-            os.unlink(temporary)
 
 
 def plan_real_ip(effective, mounts, ranges, owned=None, provider='cloudflare', header='CF-Connecting-IP'):

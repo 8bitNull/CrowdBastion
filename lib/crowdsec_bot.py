@@ -21,6 +21,7 @@ import sys
 import time
 import json
 import sqlite3
+import stat
 import subprocess
 import urllib.request
 import urllib.parse
@@ -41,6 +42,7 @@ ADMIN_USER_ID = ADMIN_CHAT_ID
 CSCLI_CONFIG = "/etc/crowdsec/config.yaml"
 AUTO_NOTIFY = False
 STATE_DIR = "/var/lib/crowdsec-1key-bot"
+INSTANCE_LOCK_DIR = "/run"
 EXECUTION_LOG_DIRS = None  # None follows NPM_LOG_DIR; custom deployments may supply 1–4 directories.
 TG_API_BASE = f"https://api.telegram.org/bot{BOT_TOKEN}"
 _INSTANCE_LOCK = None
@@ -154,12 +156,26 @@ def load_settings(path):
     return config
 
 
+def _instance_lock_info(info):
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or
+            info.st_mode & 0o022 or info.st_nlink != 1):
+        raise ValueError('unsafe instance lock')
+
+
 def acquire_instance_lock():
     global _INSTANCE_LOCK
     # Same-token instances share a lock even if their configuration paths differ.
     signature = hashlib.sha256(BOT_TOKEN.encode()).hexdigest()[:24]
-    path = '/run/crowdsec-tg-'+signature+'.lock'
-    fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    path = os.path.join(INSTANCE_LOCK_DIR, 'crowdsec-tg-'+signature+'.lock')
+    fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    try:
+        info = os.fstat(fd); _instance_lock_info(info)
+        target = os.lstat(path); _instance_lock_info(target)
+        if (info.st_dev, info.st_ino) != (target.st_dev, target.st_ino):
+            raise ValueError('instance lock replaced')
+    except BaseException:
+        os.close(fd)
+        raise
     stream = os.fdopen(fd, 'w')
     try:
         fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)

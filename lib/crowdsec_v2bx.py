@@ -55,9 +55,9 @@ def ip(value):
 
 
 def read_regular(path, limit, tail=False):
-    """O_NONBLOCK + fstat avoids blocking on FIFOs, including replacement races."""
+    """O_NOFOLLOW + O_NONBLOCK + fstat avoids links, FIFOs and replacement races."""
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         with os.fdopen(fd, 'rb') as stream:
             size = os.fstat(stream.fileno())
             if not stat.S_ISREG(size.st_mode):
@@ -131,17 +131,26 @@ def runtime(unit):
     return report, fields
 
 
+def read_proc(path, limit):
+    """Read bounded proc metadata without following links; proc files report size zero."""
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, 'rb') as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            return None
+        data = stream.read(limit + 1)
+    return data if len(data) <= limit else None
+
+
 def running_config(pid):
     if not pid:
         return None
     try:
-        comm = Path('/proc') / str(pid) / 'comm'
-        if comm.read_text().strip().lower() != 'v2bx':
+        proc = Path('/proc') / str(pid)
+        comm = read_proc(proc / 'comm', 64)
+        if comm is None or comm.decode('utf-8').strip().lower() != 'v2bx':
             return None
-        # proc pseudo-files have size zero; read directly with a bounded read.
-        with (comm.parent / 'cmdline').open('rb') as stream:
-            raw = stream.read(16385)
-        if len(raw) > 16384:
+        raw = read_proc(proc / 'cmdline', 16384)
+        if raw is None:
             return None
         args = raw.decode('utf-8').split('\0')
         for index, arg in enumerate(args):
@@ -279,7 +288,7 @@ def acquisitions(root):
     try:
         config = Path(root) / 'config.yaml'
         for candidate in (config, Path(str(config) + '.local')):
-            if candidate == config or candidate.exists():
+            if candidate == config or candidate.exists() or candidate.is_symlink():
                 _, status = read_regular(candidate, MAX_CONFIG)
                 if status != 'readable':
                     return [], 'read_failed'

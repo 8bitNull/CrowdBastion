@@ -211,6 +211,35 @@ class V2bXDiagnosis(unittest.TestCase):
         self.assertEqual(logs[1]['read_status'], 'not_regular')
         self.assertEqual(logs[2]['read_status'], 'missing')
 
+    def test_symlinked_config_is_not_followed(self):
+        self.write_config()
+        target = self.base / 'real-config.json'
+        self.config.rename(target)
+        self.config.symlink_to(target)
+        result = self.run_helper()
+        self.assertEqual(result.returncode, 1, result.stdout+result.stderr)
+        self.assertEqual(json.loads(result.stdout)['config_status'], 'unreadable')
+
+    def test_symlinked_logs_includes_and_acquisitions_are_not_read(self):
+        log = self.base / 'real.log'
+        log.write_text('authentication failed UUID_SECRET\n')
+        linked_log = self.base / 'linked.log'
+        linked_log.symlink_to(log)
+        include = self.base / 'real-node.json'
+        include.write_text('{"ApiConfig":{"NodeType":"vmess"}}')
+        linked_include = self.base / 'linked-node.json'
+        linked_include.symlink_to(include)
+        self.write_config(nodes=[{'Include': str(linked_include)}],
+                          cores=[{'Type': 'xray', 'Log': {'ErrorPath': str(linked_log)}}])
+        data = self.report()
+        self.assertEqual(data['nodes'][0]['config_status'], 'local_include_unreadable')
+        self.assertEqual(data['logs'][2]['read_status'], 'unreadable')
+        self.assertNotIn('UUID_SECRET', json.dumps(data))
+        real_local = self.base / 'real-config.yaml.local'
+        real_local.write_text((self.cs / 'config.yaml').read_text())
+        (self.cs / 'config.yaml.local').symlink_to(real_local)
+        self.assertEqual(self.report()['acquisition_status'], 'read_failed')
+
     def test_missing_tools_and_config_have_distinct_safe_statuses(self):
         self.write_config()
         for target in self.bin.iterdir():

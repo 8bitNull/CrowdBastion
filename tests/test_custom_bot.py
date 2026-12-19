@@ -1,4 +1,5 @@
 """User bot regressions; no real commands, services or Telegram messages."""
+import hashlib
 import importlib.util
 import json
 import os
@@ -236,14 +237,34 @@ class CustomBot(unittest.TestCase):
         self.assertIn('失败', text)
 
     def test_single_instance_lock_rejects_same_token(self):
-        first = self.base/'lock'
         import fcntl
+        self.bot.INSTANCE_LOCK_DIR = str(self.base)
+        signature = hashlib.sha256(self.bot.BOT_TOKEN.encode()).hexdigest()[:24]
+        first = self.base/('crowdsec-tg-'+signature+'.lock')
         with first.open('w') as held:
             fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            real_open = os.open
-            with patch.object(self.bot.os, 'open', side_effect=lambda *_args, **kw: real_open(str(first), os.O_RDWR)):
-                with self.assertRaises(RuntimeError):
-                    self.bot.acquire_instance_lock()
+            with self.assertRaises(RuntimeError):
+                self.bot.acquire_instance_lock()
+
+    def test_single_instance_lock_rejects_unsafe_owner_or_hardlink(self):
+        self.bot.INSTANCE_LOCK_DIR = str(self.base)
+        signature = hashlib.sha256(self.bot.BOT_TOKEN.encode()).hexdigest()[:24]
+        path = self.base/('crowdsec-tg-'+signature+'.lock')
+        target = self.base/'foreign'
+        target.write_text('keep')
+        os.link(target, path)
+        with self.assertRaises((ValueError, OSError)):
+            self.bot.acquire_instance_lock()
+        path.unlink()
+        path.write_text('lock')
+        path.chmod(0o666)
+        with self.assertRaises((ValueError, OSError)):
+            self.bot.acquire_instance_lock()
+        path.unlink()
+        path.symlink_to(target)
+        with self.assertRaises((ValueError, OSError)):
+            self.bot.acquire_instance_lock()
+        self.assertEqual(target.read_text(), 'keep')
 
     def test_default_main_does_not_start_automatic_alert_thread(self):
         self.bot.STATE_DIR = str(self.base/'state')

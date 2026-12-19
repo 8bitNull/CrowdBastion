@@ -21,6 +21,23 @@ ORIGINAL = {'init': '/usr/local/openresty/1pwaf/init.lua',
             'log': '/usr/local/openresty/1pwaf/log_and_traffic.lua'}
 
 
+def atomic_text(target, text, mode):
+    """Replace a complete file via rename; keep existing owner or parent owner."""
+    target = Path(target)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    metadata = target.stat() if target.exists() else target.parent.stat()
+    fd, temporary = tempfile.mkstemp(dir=target.parent)
+    try:
+        with os.fdopen(fd, 'w') as stream:
+            stream.write(text)
+        os.chmod(temporary, mode)
+        os.chown(temporary, metadata.st_uid, metadata.st_gid)
+        os.replace(temporary, target)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
 def safe_path(path):
     if not re.fullmatch(r'/[a-zA-Z0-9_./ -]+', str(path)) or '..' in Path(path).parts:
         raise ValueError('路径含不支持的字符或父目录引用')
@@ -387,10 +404,8 @@ def apply_install(plan, stage, state_path, name, account):
     # Temporary download directory is private; installed modules must be worker-readable.
     for directory, _, _ in os.walk(plan['host_assets']):
         Path(directory).chmod(0o755)
-    target.parent.mkdir(parents=True, exist_ok=True)
     text = render_hooks(plan)['target']
-    target.write_text(text)
-    target.chmod(plan['original_mode'])
+    atomic_text(target, text, plan['original_mode'])
     state[name] = dict(plan, account=account, installed_sha=hashlib.sha256(text.encode()).hexdigest(),
                        resource_hashes=resource_hashes(plan['host_assets']), status='installed')
     save_state(state_path, state)
@@ -428,8 +443,7 @@ def restore_install(entry):
     if entry['original'] is None:
         target.unlink(missing_ok=True)
     else:
-        target.write_text(entry['original'])
-        target.chmod(entry['original_mode'])
+        atomic_text(target, entry['original'], entry['original_mode'])
 
 
 def main(args):

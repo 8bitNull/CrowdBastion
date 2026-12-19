@@ -696,16 +696,27 @@ def main(args):
         line = 'APPSEC_URL='+url
         text = re.sub(r'^APPSEC_URL=.*$', line, text, flags=re.M) if re.search(r'^APPSEC_URL=', text, re.M) else text.rstrip()+'\n'+line+'\n'
         target = Path(destination[0]) if destination else Path(path)
+        secret = bool(re.search(r'^\s*API_KEY\s*=', text, re.M))
+        if target.is_file() and not target.is_symlink() and not secret:
+            secret = bool(re.search(r'^\s*API_KEY\s*=', target.read_text(), re.M))
         if target.is_file() and target.read_text() == text:
+            # Existing API_KEY configurations must not stay group/world readable.
+            if secret and not target.is_symlink() and stat.S_IMODE(target.stat().st_mode) != 0o600:
+                os.chmod(target, 0o600)
             return
         fd, tmp = tempfile.mkstemp(dir=target.parent)
-        with os.fdopen(fd, 'w') as f:
-            f.write(text)
-        if target.exists():
-            metadata = target.stat()
-            os.chmod(tmp, metadata.st_mode & 0o777)
-            os.chown(tmp, metadata.st_uid, metadata.st_gid)
-        os.replace(tmp, target)
+        try:
+            with os.fdopen(fd, 'w') as f:
+                if target.exists():
+                    metadata = target.stat()
+                    mode = 0o600 if secret else stat.S_IMODE(metadata.st_mode)
+                    os.fchown(f.fileno(), metadata.st_uid, metadata.st_gid)
+                    os.fchmod(f.fileno(), mode)
+                f.write(text)
+            os.replace(tmp, target)
+        finally:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
     elif action == 'link-docker-bouncer':
         path, state, container, target, name, *managed = args
         managed_url = managed[0] if managed else 'http://127.0.0.1:7422'
