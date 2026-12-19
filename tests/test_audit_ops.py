@@ -1,5 +1,6 @@
 """Effective operation regressions using temporary configurations and command fixtures."""
 import subprocess
+from pathlib import Path
 import yaml
 import unittest
 import workflow_fixture as test_workflows
@@ -201,6 +202,42 @@ class AuditOps(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stdout+p.stderr)
         self.assertNotIn('docker pull', self.commands())
         self.assertNotIn('machines add', self.commands())
+
+    def test_webui_compose_reads_secret_from_stdin_only(self):
+        path = self.base/'stdin-compose.yml'
+        p = subprocess.run(['python3', str(ROOT/'lib/crowdsec_config.py'), 'compose', str(path), str(self.base),
+                            'http://127.0.0.1:8080', 'user', '-', '3100'], input='stdin-only-password',
+                           text=True, capture_output=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        env = yaml.safe_load(path.read_text())['services']['crowdsec-web-ui']['environment']
+        self.assertEqual(env['CONFIG_INSTANCE_LAPI_AUTH_PASSWORD'], 'stdin-only-password')
+        self.assertNotIn('stdin-only-password', p.stderr)
+        # A '-' placeholder never reaches the written configuration as a literal.
+        path2 = self.base/'literal-dash.yml'
+        p = subprocess.run(['python3', str(ROOT/'lib/crowdsec_config.py'), 'compose', str(path2), str(self.base),
+                            'http://127.0.0.1:8080', 'user', '-', '3100'], input='real-password',
+                           text=True, capture_output=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        env2 = yaml.safe_load(path2.read_text())['services']['crowdsec-web-ui']['environment']
+        self.assertEqual(env2['CONFIG_INSTANCE_LAPI_AUTH_PASSWORD'], 'real-password')
+
+    def test_bouncer_reads_key_from_stdin_without_echoing_it(self):
+        path = self.base/'stdin-bouncer.yaml'
+        path.write_text('mode: nftables\n')
+        p = subprocess.run(['python3', str(ROOT/'lib/crowdsec_config.py'), 'bouncer', str(path),
+                            'http://127.0.0.1:8080/', '-', 'false'], input='stdin-secret-key',
+                           text=True, capture_output=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        local = yaml.safe_load(Path(str(path)+'.local').read_text())
+        self.assertEqual(local['api_key'], 'stdin-secret-key')
+        self.assertNotIn('stdin-secret-key', p.stdout+p.stderr)
+        bad = self.base/'bad-bouncer.yaml'
+        bad.write_text('mode: invalid\n')
+        p = subprocess.run(['python3', str(ROOT/'lib/crowdsec_config.py'), 'bouncer', str(bad),
+                            'http://127.0.0.1:8080/', '-', 'false'], input='stdin-secret-key',
+                           text=True, capture_output=True)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertNotIn('stdin-secret-key', p.stdout+p.stderr)
 
     def test_webui_compose_uses_exact_image_identity(self):
         path = self.base/'pinned-compose.yml'

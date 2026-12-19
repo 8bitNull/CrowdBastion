@@ -810,7 +810,10 @@ deploy_web_ui() (
     fi
     chmod 600 "$creds" || return 1
     metrics_url=$(maintenance_tool metrics-url "${CS_DIR}/config.yaml") || return 1
-    if ! enable_prometheus_metrics || ! yaml_tool compose "$compose" "$WEBUI_DIR" "$url" "$machine" "$password" "$port" "$pinned_image" "$metrics_url" || ! apply_core_config; then
+    if ! enable_prometheus_metrics || ! printf '%s' "$password" | yaml_tool compose "$compose" "$WEBUI_DIR" "$url" "$machine" - "$port" "$pinned_image" "$metrics_url"; then
+        return 1
+    fi
+    if ! apply_core_config; then
         return 1
     fi
     local result=0
@@ -1599,7 +1602,7 @@ repair_firewall_bouncer() (
     if command -v iptables >/dev/null 2>&1 && iptables -S DOCKER-USER >/dev/null 2>&1; then docker_chain=true; fi
     begin_config_change "$cfg" "${cfg}.local" "$FIREWALL_DROPIN" || return 1
     changed=true
-    yaml_tool bouncer "$cfg" "$url" "$key" "$docker_chain" || return 1
+    if ! printf '%s' "$key" | yaml_tool bouncer "$cfg" "$url" - "$docker_chain"; then return 1; fi
     if [[ "$(yaml_tool bouncer-mode "$cfg")" == iptables ]]; then
         firewall_write_startup "$cfg" || return 1
         systemctl daemon-reload || return 1

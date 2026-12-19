@@ -614,6 +614,9 @@ def main(args):
         write(args[0], {'source': 'appsec', 'listen_addr': '127.0.0.1:7422', 'appsec_configs': ['crowdsecurity/appsec-default'], 'labels': {'type': 'appsec'}})
     elif action == 'bouncer':
         path, url, key, docker_chain = args
+        # A '-' credential is read from stdin so secrets stay out of process argv.
+        if key == '-':
+            key = sys.stdin.read()
         data = merged_config(path)
         if not isinstance(data, dict) or data.get('mode') not in ('nftables', 'iptables', 'ipset'):
             raise ValueError('请先安装具有有效默认配置的官方 Firewall Bouncer')
@@ -627,6 +630,9 @@ def main(args):
         write(local, overrides, private=True)
     elif action == 'compose':
         path, directory, url, machine, password, port, *images = args
+        # A '-' credential is read from stdin so secrets stay out of process argv.
+        if password == '-':
+            password = sys.stdin.read()
         image = images[0] if images else 'ghcr.io/theduffman85/crowdsec-web-ui:latest'
         health_script = ("require('http').get('http://127.0.0.1:"+port+
                          "/api/health',r=>process.exit(r.statusCode===200?0:1))"

@@ -1004,6 +1004,44 @@ finally:
         self.assertIn('203.0.113.2', whitelist['whitelist']['ip'])
         self.assertIn('enable --now crowdsec-firewall-bouncer', self.commands())
 
+    def test_webui_deploy_never_passes_lapi_credential_on_command_line(self):
+        self.make_webui()
+        stub = '''
+yaml_tool() {
+ record yaml "$@"
+ python3 "$CONFIG_HELPER" "$@"
+}
+'''
+        p = self.run_shell('deploy_web_ui', '3000\ny\n', self.webui_docker()+stub)
+        self.assertEqual(p.returncode, 0, p.stdout+p.stderr)
+        trace = self.commands()
+        compose_call = [line for line in trace.splitlines() if line.startswith('yaml compose')]
+        self.assertEqual(len(compose_call), 1, trace)
+        self.assertEqual(compose_call[0].split()[1], 'compose')
+        self.assertEqual(compose_call[0].split()[6], '-')
+        self.assertNotIn('valid-test-password', trace)
+        env = yaml.safe_load((self.base/'opt/crowdsec-web-ui/docker-compose.yml').read_text())['services']['crowdsec-web-ui']['environment']
+        self.assertEqual(env['CONFIG_INSTANCE_LAPI_AUTH_PASSWORD'], 'valid-test-password')
+
+    def test_firewall_repair_never_passes_api_key_on_command_line(self):
+        file = self.config/'bouncers/crowdsec-firewall-bouncer.yaml'
+        file.parent.mkdir()
+        file.write_text('mode: nftables\napi_key: cmdline-secret-key-0123456789\n')
+        stub = '''
+yaml_tool() {
+ record yaml "$@"
+ python3 "$CONFIG_HELPER" "$@"
+}
+curl() { record curl "$@"; return 0; }
+'''
+        p = self.run_shell('repair_firewall_bouncer', overrides=stub)
+        self.assertIn('Bouncer 服务已运行', p.stdout, p.stdout+p.stderr)
+        trace = self.commands()
+        self.assertIn('yaml bouncer', trace)
+        self.assertNotIn('cmdline-secret-key-0123456789', trace)
+        local = yaml.safe_load(Path(str(file)+'.local').read_text())
+        self.assertEqual(local['api_key'], 'cmdline-secret-key-0123456789')
+
     def test_webui_success_reuses_credentials(self):
         ui = self.make_webui()
         old = (ui/'data/webui_api_credentials.yaml').read_text()
