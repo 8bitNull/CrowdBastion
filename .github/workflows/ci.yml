@@ -71,6 +71,9 @@ jobs:
     needs: static
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    # `--tier quick` remains the CI gate. The local-only `--tier core` tier
+    # (non-root friendly, no privilege-dependent assertions) is documented in
+    # tests/README.md for pre-push / PR iteration and is not gated here.
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

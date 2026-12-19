@@ -9,7 +9,7 @@ import unittest
 
 TEST_DIR = Path(__file__).resolve().parent
 TIERS_PATH = TEST_DIR / 'test_tiers.json'
-TIERS = ('quick', 'integration', 'archive')
+TIERS = ('core', 'quick', 'integration', 'archive')
 
 
 def flatten(suite):
@@ -32,7 +32,7 @@ def select_tests(test_dir, tiers_path, tier, modules):
     available = {name.split('.')[0] for name in ids}
     config = json.loads(Path(tiers_path).read_text())
     if not isinstance(config, dict) or set(config) != {'version', *TIERS}:
-        raise ValueError('tier manifest must contain version, quick, integration, archive')
+        raise ValueError('tier manifest must contain version, ' + ', '.join(TIERS))
     if type(config['version']) is not int or config['version'] != 1:
         raise ValueError('unsupported tier manifest version')
     assigned = set()
