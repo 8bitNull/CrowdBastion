@@ -72,6 +72,34 @@ def sibling(name):
         return module
 
 
+# Pure formatting/menu helpers are loaded by path so the bot works when imported by an audit tool.
+_cards = sibling('crowdsec_bot_cards')
+_menu = sibling('crowdsec_bot_menu')
+esc = _cards.esc
+card_esc = _cards.card_esc
+display_duration = _cards.display_duration
+display_time = _cards.display_time
+disposition = _cards.disposition
+detail_button = _cards.detail_button
+page_controls = _cards.page_controls
+page_slice = _cards.page_slice
+decision_buttons = _cards.decision_buttons
+decision_actions = _cards.decision_actions
+validated_ip = _cards.validated_ip
+meta_values = _cards.meta_values
+context_value = _cards.context_value
+request_samples = _cards.request_samples
+MenuView = _menu.MenuView
+VIEWS = _menu.VIEWS
+MAIN_MENU = _menu.MAIN_MENU
+ACTION_COMMANDS = _menu.ACTION_COMMANDS
+MAIN_KEYBOARD = _menu.MAIN_KEYBOARD
+MENU_ROUTES = _menu.MENU_ROUTES
+module_analysis = _menu.module_analysis
+home_card = _menu.home_card
+module_emergency_manager = _menu.module_emergency_manager
+module_help = _menu.module_help
+
 def get_api_client():
     global _API_CLIENT
     with _HELPERS_LOCK:
@@ -164,44 +192,6 @@ def offset_path():
     signature = hashlib.sha256(BOT_TOKEN.encode()).hexdigest()[:24]
     return os.path.join(STATE_DIR, 'offset-'+signature)
 
-
-# Labels, commands, legacy aliases and navigation share stable view identifiers.
-MenuView = namedtuple('MenuView', 'label renderer command description aliases parent refresh usage',
-                      defaults=(None, '', (), 'home', True, ''))
-VIEWS = {
-    'overview': MenuView('📊 防护概况', 'module_system_status', 'overview', '服务状态与系统资源', ('📊 系统大屏', '📊 防护总览')),
-    'alerts': MenuView('🚨 最近告警', 'module_recent_alerts', 'alerts', '查看最近告警', ('🚨 最新告警',)),
-    'decisions': MenuView('🚫 封禁列表', 'module_decisions', 'decisions', '查看当前处置要求', ('🚫 封禁名单', '🚫 封禁决策'), refresh=False),
-    'forensics': MenuView('🔍 告警详情', 'module_forensics', 'inspect', '查看指定或最新告警', ('🔍 取证穿透', '🔍 告警取证'),
-                          parent='alerts', usage=' [ID]'),
-    'analysis': MenuView('📈 访问分析', 'module_analysis', 'analysis', '告警与访问日志统计', ('📈 攻击分析',), refresh=False),
-    'sites': MenuView('📦 容器状态', 'module_sites', 'containers', '容器健康与接入配置', ('🌐 站点体检',), refresh=False),
-    'runtime': MenuView('🤖 机器人状态', 'module_bot_status', 'bot', '轮询、投递与待核对操作'),
-    'tools': MenuView('🛠 管理工具', 'module_emergency_manager', 'tools', '白名单、重载与缓存', ('⚡ 应急管家', '🛠 运维工具'), refresh=False),
-    'help': MenuView('❓ 使用帮助', 'module_help', 'help', '查看命令与操作说明', ('帮助',), refresh=False),
-    'posture': MenuView('📈 24 小时告警', 'module_attack_posture', aliases=('🛡️ 攻击态势', '🛡️ 告警统计'), parent='analysis'),
-    'sources': MenuView('🔎 可疑来源', 'module_top_hackers', aliases=('💀 黑客榜单',), parent='analysis'),
-    'paths': MenuView('🎯 访问路径', 'module_top_targets', aliases=('🎯 漏洞靶心', '🎯 请求路径'), parent='analysis'),
-    'whitelist': MenuView('📋 日志白名单', 'module_whitelist', aliases=('📋 日志解析白名单',), parent='tools'),
-    'status': MenuView('🩺 综合状态', 'module_status', 'status', '防护健康与机器人运行状态'),
-    'top': MenuView('📈 日志抽样排行', 'module_top', 'top', '可疑来源与请求路径排行', parent='analysis'),
-}
-MAIN_MENU = (('overview', 'alerts', 'decisions'), ('forensics', 'analysis', 'sites'),
-             ('runtime', 'tools', 'help'))
-ACTION_COMMANDS = (('ban', ' IP [时长]', '手动封禁 IP（需确认）'),
-                   ('unban', ' IP', '提交 IP 解封（需确认）'),
-                   ('white', ' IP', '加入日志白名单（需确认）'))
-MAIN_KEYBOARD = {
-    "keyboard": [[{"text": VIEWS[key].label} for key in row] for row in MAIN_MENU],
-    "resize_keyboard": True,
-    "is_persistent": True
-}
-MENU_ROUTES = {}
-for _key, _view in VIEWS.items():
-    for _label in (_view.label, *_view.aliases):
-        MENU_ROUTES[_label] = _key
-    if _view.command:
-        MENU_ROUTES['/'+_view.command] = _key
 
 # ==================== 网络与 Telegram API ====================
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -298,36 +288,6 @@ def read_log_tail_chunks():
     return "\n".join(chunks)
 
 # ==================== 业务模块实现 ====================
-def display_duration(value):
-    raw = str(value or '')
-    if len(raw) > 48:
-        return esc(raw, 40)
-    parts = re.findall(r'(\d+(?:\.\d+)?)([hms])', raw)
-    if not parts or ''.join(n+u for n, u in parts) != raw:
-        return esc(raw or '未记录', 40)
-    seconds = sum(float(n)*{'h': 3600, 'm': 60, 's': 1}[u] for n, u in parts)
-    if seconds >= 3600:
-        return f'{int(seconds//3600)} 小时'+(f' {int(seconds%3600//60)} 分' if seconds%3600 >= 60 else '')
-    return f'{int(seconds//60)} 分 {int(seconds%60)} 秒' if seconds >= 60 else f'{int(seconds)} 秒'
-
-
-def display_time(value):
-    try:
-        date = datetime.fromisoformat(str(value).replace('Z', '+00:00'))
-        return date.replace(tzinfo=date.tzinfo or timezone.utc).astimezone(timezone.utc).strftime('%m-%d %H:%M:%S UTC')
-    except (ValueError, TypeError, OverflowError):
-        return '未记录'
-
-
-def disposition(value):
-    return {'ban': '封禁', 'captcha': '验证码'}.get(str(value), esc(value or '未记录', 20))
-
-
-def detail_button(data, details):
-    return {'text': '⬅️ 返回简洁版' if details else '📄 查看详情',
-            'callback_data': data if details else 'more:'+data}
-
-
 def module_system_status(details=False):
     with open('/proc/meminfo', 'r') as stream:
         memory = {line.split(':')[0]: int(line.split(':')[1].split()[0]) for line in stream if ':' in line}
@@ -444,12 +404,6 @@ def module_bot_status(details=False):
     return '🤖 <b>机器人状态</b>\n'+esc(runtime_status_text(details=details), 2500)
 
 
-def module_analysis():
-    return ('📈 <b>访问分析</b>\n选择要查看的统计。',
-            {'inline_keyboard': [[{'text': VIEWS[key].label, 'callback_data': 'nav:'+key}]
-                                 for key in ('posture', 'sources', 'paths')]})
-
-
 def module_top(details=False):
     return module_top_hackers(details=details)+'\n\n'+module_top_targets(details=details)
 
@@ -532,57 +486,6 @@ def module_top_targets(details=False):
     return text
 
 
-def meta_values(meta):
-    if isinstance(meta, dict):
-        return meta
-    if isinstance(meta, list):
-        return {item['key']: item.get('value', '') for item in meta
-                if isinstance(item, dict) and isinstance(item.get('key'), str)}
-    return {}
-
-
-def context_value(value):
-    if isinstance(value, str) and value.lstrip().startswith('['):
-        try:
-            value = json.loads(value)
-        except ValueError:
-            return [value]
-    return value if isinstance(value, list) else [value]
-
-
-def request_samples(alert):
-    context = meta_values(alert.get('meta'))
-    context_paths = context_value(context.get('http_path', context.get('target_uri', '')))
-    context_uas = context_value(context.get('http_user_agent', context.get('user_agent', '')))
-    context_methods = context_value(context.get('http_verb', context.get('method', '')))
-    single = all(len(values) == 1 for values in (context_paths, context_uas, context_methods))
-    samples = []
-    for event in alert.get('events') or []:
-        if not isinstance(event, dict):
-            continue
-        meta = meta_values(event.get('meta'))
-        path = meta.get('http_path', meta.get('uri', meta.get('target_uri')))
-        if path is None:
-            continue
-        ua = meta.get('http_user_agent', meta.get('user_agent'))
-        method = meta.get('http_verb', meta.get('method', ''))
-        if alert.get('kind') == 'appsec' and single and context_paths[0] == path:
-            if ua is None and ('http_user_agent' in context or 'user_agent' in context):
-                ua = context_uas[0]
-            method = method or context_methods[0]
-        sample = (str(path), None if ua is None else str(ua), str(method))
-        if sample not in samples:
-            samples.append(sample)
-        if len(samples) == 3:
-            break
-    if not samples and any(context_paths):
-        # Arrays are independent context sets, not proven request/UA pairs.
-        paths = ' | '.join(map(str, context_paths[:3]))
-        ua = str(context_uas[0]) if single and ('http_user_agent' in context or 'user_agent' in context) else None
-        samples.append((paths, ua, str(context_methods[0]) if single else ''))
-    return samples
-
-
 def read_alert(alert_id=None):
     if alert_id is None:
         alerts = json.loads(run_cmd(['cscli', 'alerts', 'list', '-l', '20', '-o', 'json']))
@@ -598,10 +501,6 @@ def read_alert(alert_id=None):
     data = json.loads(run_cmd(['cscli', 'alerts', 'inspect', str(alert_id), '--details', '-o', 'json']))
     alerts = data if isinstance(data, list) else [data]
     return next((a for a in alerts if isinstance(a, dict) and str(a.get('id')) == str(alert_id)), None)
-
-
-def esc(value, limit=160):
-    return html.escape(str(value or '')[:limit])
 
 
 def module_forensics(alert_id=None, details=False):
@@ -650,19 +549,8 @@ def module_forensics(alert_id=None, details=False):
 
 
 # Read-only mobile views. Limits are alert/container samples, not global totals.
-VIEW_SIZE = 5
+VIEW_SIZE = _cards.VIEW_SIZE
 DECISION_ALERT_LIMIT = 50
-
-
-def card_esc(value, limit=60):
-    # Bound serialized HTML without cutting entities or tags.
-    result = ''
-    for char in str(value or '')[:limit]:
-        escaped = html.escape(char)
-        if len(result)+len(escaped) > limit:
-            break
-        result += escaped
-    return result
 
 
 def module_execution(alert_id, details=False, decision_page=0):
@@ -767,22 +655,6 @@ def module_execution(alert_id, details=False, decision_page=0):
     return '\n'.join(lines), keyboard
 
 
-def page_controls(prefix, page, pages):
-    row = []
-    if page:
-        row.append({'text': '⬅️ 上一页', 'callback_data': f'{prefix}:{page-1}'})
-    row.append({'text': '🔄 刷新', 'callback_data': f'{prefix}:{page}'})
-    if page+1 < pages:
-        row.append({'text': '下一页 ➡️', 'callback_data': f'{prefix}:{page+1}'})
-    return row
-
-
-def page_slice(items, page):
-    pages = max(1, (len(items)+VIEW_SIZE-1)//VIEW_SIZE)
-    page = min(max(0, int(page)), pages-1)
-    return items[page*VIEW_SIZE:(page+1)*VIEW_SIZE], page, pages
-
-
 def decision_groups():
     alerts = json.loads(run_cmd(['cscli', 'decisions', 'list', '-l', str(DECISION_ALERT_LIMIT), '-o', 'json']))
     if alerts is None:
@@ -805,24 +677,6 @@ def decision_groups():
                 scenario=decision.get('scenario') or alert.get('scenario'),
                 simulated=decision.get('simulated') is True or alert.get('simulated') is True))
     return sorted(groups.values(), key=lambda g: (g['scope'], g['value']))
-
-
-def decision_buttons(group, decisions, detail=False):
-    if not detail:
-        return [{'text': '📋 查看要求', 'callback_data': 'dd:'+group['key']+':0'}]
-    aids = list(dict.fromkeys(str(d['alert_id']) for d in decisions if re.fullmatch(r'[1-9][0-9]{0,17}', str(d['alert_id']))))
-    return [{'text': '🔍 查看告警 #'+aid, 'callback_data': 'ins:'+aid} for aid in aids[:2]]
-
-
-def decision_actions(group):
-    if group['scope'].lower() == 'ip':
-        try:
-            value = str(ipaddress.ip_address(group['value']))
-            return [{'text': '🔓 解封此 IP', 'callback_data': 'unban:'+value},
-                    {'text': '🛡️ 加入日志白名单', 'callback_data': 'white:'+value}]
-        except ValueError:
-            pass
-    return []
 
 
 def module_decisions(page=0, target=None, ip=None, details=False):
@@ -964,12 +818,6 @@ def module_sites(page=0, details=False):
         return text, {'inline_keyboard': [page_controls(prefix, page, pages), [detail_button('site:'+str(page), details)]]}
     except (RuntimeError, ValueError, TypeError, KeyError):
         return '暂时无法查询容器，请检查 Docker 服务或权限。', refresh
-
-
-def home_card():
-    return ('📱 <b>主菜单</b>\n选择下方功能。\n封禁、解封等操作会先请你确认。',
-            {'inline_keyboard': [[{'text': VIEWS[key].label, 'callback_data': 'nav:'+key}
-                                  for key in row] for row in MAIN_MENU]})
 
 
 DETAIL_VIEWS = {'overview', 'forensics', 'runtime', 'posture', 'sources', 'paths',
@@ -1152,35 +1000,10 @@ def handle_view_callback(callback):
     return True
 
 
-def module_emergency_manager():
-    return ('🛠 <b>管理工具</b>\n选择操作，执行前会再次确认。', {'inline_keyboard': [
-        [{'text': '📋 查看日志白名单', 'callback_data': 'nav:whitelist'}],
-        [{'text': '🔄 重载检测服务', 'callback_data': 'em:reload_cs'}],
-        [{'text': '🧹 释放文件缓存', 'callback_data': 'em:drop_caches'}]]})
-
-
 def module_whitelist():
     if not os.path.exists(WHITELIST_FILE):
         return '📋 日志白名单\n未找到本工具管理的日志白名单。'
     return module_command(['cat', WHITELIST_FILE], '日志白名单')+'\n作用：在日志检测流程中加白。网站检查和云端封禁可能仍然生效。'
-
-
-def module_help():
-    lines = ['❓ <b>使用帮助</b>', '查告警：最近告警 → 告警详情', '查拦截：告警详情 → 拦截记录',
-             '查封禁：封禁列表', '做操作：管理工具，或使用下方命令', '', '<code>/start</code> — 打开主菜单']
-    lines.extend('<code>/'+view.command+esc(view.usage)+'</code> — '+view.description
-                 for view in VIEWS.values() if view.command)
-    lines.extend('<code>/'+command+esc(usage)+'</code> — '+description
-                 for command, usage, description in ACTION_COMMANDS)
-    lines.extend(['', '网站拒绝记录：查询该来源的网站请求拒绝记录。',
-                  '防火墙名单：查询该 IP 是否进入封禁集合，实际丢包尚未验证。',
-                  '未查到网站记录可能是没有新访问、先被防火墙拦住，或记录不完整。',
-                  '操作需在 60 秒内确认；结果待核对时，请先查询实际状态。'])
-    return '\n'.join(lines)
-
-
-def validated_ip(value):
-    return str(ipaddress.ip_address(value.strip()))
 
 
 def action_ban(ip, dur='4h'):
