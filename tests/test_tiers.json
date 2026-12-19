@@ -52,7 +52,8 @@
     "test_relay_verification",
     "test_remote_bouncer",
     "test_doc_links",
-    "test_custom_bot_module_layout"
+    "test_custom_bot_module_layout",
+    "test_flow_probe_module_layout"
   ],
   "integration": [
     "test_nginx_reload",
