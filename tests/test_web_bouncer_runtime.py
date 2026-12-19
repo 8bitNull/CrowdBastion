@@ -2,7 +2,8 @@
 
 Set CROWDBASTION_TEST_NGINX to a Lua-enabled Nginx binary. For extracted
 Debian packages, also set CROWDBASTION_TEST_LUA_PREFIX to their root directory.
-The pinned archives use the same paths as test_web_install.py.
+The pinned archives use CROWDBASTION_TEST_BOUNCER_ARCHIVE and
+CROWDBASTION_TEST_HTTP_ARCHIVE (same defaults as test_web_install.py).
 """
 import contextlib
 import hashlib
@@ -78,8 +79,9 @@ def unused_port():
 class WebBouncerRuntime(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.bouncer_archive = Path('/tmp/crowdsec-official-openresty.tgz')
-        cls.http_archive = Path('/tmp/crowdsec-http')
+        from test_web_install import BOUNCER_ARCHIVE, HTTP_ARCHIVE
+        cls.bouncer_archive = BOUNCER_ARCHIVE
+        cls.http_archive = HTTP_ARCHIVE
         if not cls.bouncer_archive.is_file() or not cls.http_archive.is_file():
             raise unittest.SkipTest('pinned official archives required')
         spec = importlib.util.spec_from_file_location('runtime_web', ROOT/'lib/crowdsec_web.py')

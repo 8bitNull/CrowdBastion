@@ -8,6 +8,9 @@ import unittest
 import os
 
 ROOT = Path(__file__).resolve().parents[1]
+# Pinned official archives; override with env vars for reproducible CI layouts.
+BOUNCER_ARCHIVE = Path(os.environ.get('CROWDBASTION_TEST_BOUNCER_ARCHIVE') or '/tmp/crowdsec-official-openresty.tgz')
+HTTP_ARCHIVE = Path(os.environ.get('CROWDBASTION_TEST_HTTP_ARCHIVE') or '/tmp/crowdsec-http')
 WAF = '''lua_shared_dict waf_req_count 10m;
 lua_shared_dict waf 200m;
 lua_shared_dict waf_block_ip 20m;
@@ -126,8 +129,8 @@ class WebInstall(unittest.TestCase):
             self.web.verify_archive(archive, '0'*64)
 
     def stage(self, plan):
-        bouncer = Path('/tmp/crowdsec-official-openresty.tgz')
-        http = Path('/tmp/crowdsec-http')
+        bouncer = BOUNCER_ARCHIVE
+        http = HTTP_ARCHIVE
         if not bouncer.exists() or not http.exists():
             self.skipTest('official pinned archives are required for archive integration')
         stage = self.root/'stage'
@@ -158,7 +161,7 @@ class WebInstall(unittest.TestCase):
         (assets/'target.conf').write_text(legacy['target'])
         (assets/'log.lua').unlink()
         (assets/'lib/crowdsec_1key/execution.lua').unlink()
-        with tarfile.open('/tmp/crowdsec-official-openresty.tgz') as archive:
+        with tarfile.open(BOUNCER_ARCHIVE) as archive:
             name = next(n for n in archive.getnames() if n.endswith('/lua/lib/crowdsec.lua'))
             lua = archive.extractfile(name).read().decode()
             parser_name = next(n for n in archive.getnames() if n.endswith('/lua/lib/plugins/crowdsec/config.lua'))
