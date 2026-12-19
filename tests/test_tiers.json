@@ -22,6 +22,7 @@
     "test_real_ip_diagnosis",
     "test_real_ip_reload_review",
     "test_request_audit",
+    "test_shell_embedded_python",
     "test_specialist_deps",
     "test_telegram_responsive",
     "test_telegram_status",
