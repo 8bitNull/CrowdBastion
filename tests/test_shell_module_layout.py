@@ -60,6 +60,11 @@ ADVANCED_MENU_FUNCTIONS = (
 )
 USER_EXPERIENCE_SOURCE_LINE = 'source "${SCRIPT_DIR}/lib/user_experience.sh"'
 NODE_ROLES_LINE = "NODE_ROLES=''"
+LOG_REPAIR_FUNCTIONS = (
+    'cleanup_log_repair', 'prepare_log_repair', 'apply_staged_log_repair',
+    'repair_log_acquis', 'enable_prometheus_metrics', 'bind_crowdsec_console',
+    'enable_sqlite_wal',
+)
 
 
 def definitions(text):
@@ -264,6 +269,26 @@ class AdvancedMenuModuleLayout(unittest.TestCase):
         self.assertEqual(text.count(USER_EXPERIENCE_SOURCE_LINE), 1)
         self.assertEqual(len(re.findall(r'^' + re.escape(NODE_ROLES_LINE) + r'$', text, re.M)), 1)
         self.assertLess(text.index(NODE_ROLES_LINE), text.index(USER_EXPERIENCE_SOURCE_LINE))
+
+
+class MaintenanceLogRepairModuleLayout(unittest.TestCase):
+    def test_module_exists_and_defines_moved_log_repair_helpers(self):
+        self.assertTrue(MAINTENANCE.is_file())
+        text = MAINTENANCE.read_text(encoding='utf-8')
+        found = all_definitions(text)
+        for name in LOG_REPAIR_FUNCTIONS:
+            self.assertIn(name, found)
+            self.assertEqual(len(re.findall(r'^' + re.escape(name) + r'\(\) \{', text, re.M)), 1)
+
+    def test_main_sources_module_instead_of_defining_log_repair_helpers(self):
+        text = MAIN.read_text(encoding='utf-8')
+        found = all_definitions(text)
+        for name in LOG_REPAIR_FUNCTIONS:
+            self.assertNotIn(name, found)
+        self.assertEqual(text.count(MAINTENANCE_SOURCE_LINE), 1)
+        self.assertEqual(text.count(MAINTENANCE_SOURCE_LINE + '\n'), 1)
+        self.assertLess(text.index(MAINTENANCE_LOCK_LINE), text.index(MAINTENANCE_SOURCE_LINE))
+        self.assertLess(text.index(CORE_RULES_CHANGED_LINE), text.index(MAINTENANCE_SOURCE_LINE))
 
 
 if __name__ == '__main__':
