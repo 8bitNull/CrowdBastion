@@ -34,16 +34,19 @@
     "test_v2bx_stream"
   ],
   "quick": [
-    "test_test_runner",
+    "test_audit_index",
     "test_audit_safety",
     "test_chain_normalization",
     "test_change_transactions",
+    "test_custom_bot_module_layout",
+    "test_doc_links",
+    "test_environment_preflight",
     "test_firewall_evidence",
     "test_firewall_runtime",
     "test_firewall_startup",
+    "test_flow_probe_module_layout",
     "test_forwardx_review_regressions",
     "test_lock_safety",
-    "test_environment_preflight",
     "test_network",
     "test_port_policy",
     "test_profile_privacy",
@@ -52,10 +55,8 @@
     "test_relay_lifecycle",
     "test_relay_verification",
     "test_remote_bouncer",
-    "test_doc_links",
-    "test_custom_bot_module_layout",
-    "test_flow_probe_module_layout",
-    "test_audit_index"
+    "test_telegram_module_layout",
+    "test_test_runner"
   ],
   "integration": [
     "test_nginx_reload",
