@@ -1,0 +1,204 @@
+{
+  "version": 1,
+  "resources": [
+    {
+      "name": "crowdsec-release",
+      "version": "1.8.1",
+      "kind": "tar",
+      "url": "https://github.com/crowdsecurity/crowdsec/releases/download/v1.8.1/crowdsec-release.tgz",
+      "sha256": "ae64cdab8ee49534d6c36eab4ce40b5478842a4b4abfe83f7796aace569821eb",
+      "sha256_source": "docs/audit/2026-11-04-specialist-dependency-validation.md:19",
+      "archive": "crowdsec-release.tgz",
+      "extract_dir": "crowdsec",
+      "target": "crowdsec/crowdsec-v1.8.1",
+      "env": {
+        "CROWDSEC_TEST_RELEASE": "crowdsec/crowdsec-v1.8.1"
+      },
+      "tests": [
+        "test_telegram",
+        "test_notify_integration"
+      ],
+      "module": null,
+      "notes": "官方 CrowdSec v1.8.1 Linux 发布包；测试只读取 config、cscli 与 notification-http，不运行厂商安装脚本。"
+    },
+    {
+      "name": "gost",
+      "version": "3.3.3 (linux amd64)",
+      "kind": "tar",
+      "url": "https://github.com/go-gost/gost/releases/download/v3.3.3/gost_3.3.3_linux_amd64.tar.gz",
+      "sha256": "f4c1255dc892a7014c0ad6e5f1c3573108f7bea4403f04f21873406ab58aa666",
+      "sha256_source": "docs/audit/2026-11-04-specialist-dependency-validation.md:20",
+      "archive": "gost_3.3.3_linux_amd64.tar.gz",
+      "extract_dir": "gost",
+      "target": "gost/gost",
+      "env": {
+        "GOST_TEST_BINARY": "gost/gost"
+      },
+      "tests": [
+        "test_relay_benchmark"
+      ],
+      "module": null,
+      "notes": "官方 gost v3.3.3 linux amd64 归档，仅用于本机 UDP 转发基准；不代替公网或内核封禁验收。"
+    },
+    {
+      "name": "openresty-bouncer",
+      "version": "1.2.3",
+      "kind": "archive",
+      "url": "https://github.com/crowdsecurity/cs-openresty-bouncer/releases/download/v1.2.3/crowdsec-openresty-bouncer.tgz",
+      "sha256": "2a3dceeb166b3fabb450c1c9a5ccd960d1493f5aa52677a9be2be36d6014a0bf",
+      "sha256_source": "lib/crowdsec_web.py:13",
+      "archive": "crowdsec-openresty-bouncer.tgz",
+      "extract_dir": null,
+      "target": "crowdsec-openresty-bouncer.tgz",
+      "env": {
+        "CROWDBASTION_TEST_BOUNCER_ARCHIVE": "crowdsec-openresty-bouncer.tgz"
+      },
+      "tests": [
+        "test_web_install",
+        "test_web_bouncer_runtime",
+        "test_native_workflows",
+        "test_deployment_adapters",
+        "test_vps_hardening",
+        "test_script_review_fixes",
+        "test_audit_appsec"
+      ],
+      "module": null,
+      "notes": "官方 CrowdSec OpenResty Bouncer v1.2.3 归档；生产代码 lib/crowdsec_web.py 固定同一 SHA256 并在安装前校验，测试直接引用归档文件。"
+    },
+    {
+      "name": "lua-resty-http",
+      "version": "0.17.1",
+      "kind": "archive",
+      "url": "https://codeload.github.com/ledgetech/lua-resty-http/tar.gz/refs/tags/v0.17.1",
+      "sha256": "f52a0538b20a2d45025f318c18a138b78f6f88f07713dd0ed502183cb3d16f17",
+      "sha256_source": "lib/crowdsec_web.py:14",
+      "archive": "lua-resty-http-0.17.1.tar.gz",
+      "extract_dir": null,
+      "target": "lua-resty-http-0.17.1.tar.gz",
+      "env": {
+        "CROWDBASTION_TEST_HTTP_ARCHIVE": "lua-resty-http-0.17.1.tar.gz"
+      },
+      "tests": [
+        "test_web_install",
+        "test_web_bouncer_runtime",
+        "test_native_workflows",
+        "test_deployment_adapters",
+        "test_vps_hardening",
+        "test_script_review_fixes",
+        "test_audit_appsec"
+      ],
+      "module": null,
+      "notes": "ledgetech/lua-resty-http v0.17.1 源码 tar.gz；lib/crowdsec_web.py 固定同一 SHA256。github.com/.../archive/refs/tags/v0.17.1.tar.gz 与本 codeload URL 内容哈希相同。"
+    },
+    {
+      "name": "openresty",
+      "version": "1.25.3.2-2~bookworm1",
+      "kind": "deb",
+      "url": "https://openresty.org/package/debian/pool/openresty/o/openresty/openresty_1.25.3.2-2~bookworm1_amd64.deb",
+      "sha256": "6a3a21b249f5f942ccdcb62e800aa9f64b5d63e56c5b89c1415b61b68fdfc37a",
+      "sha256_source": "tests/verify_web.py:36",
+      "archive": "openresty_1.25.3.2-2~bookworm1_amd64.deb",
+      "extract_dir": "openresty",
+      "target": "openresty/usr/local/openresty/nginx/sbin/nginx",
+      "env": {},
+      "tests": [
+        "verify_web",
+        "verify_adapters"
+      ],
+      "module": null,
+      "notes": "OpenResty 1.25.3.2 Debian 包，供 tests/verify_web.py 与 tests/verify_adapters.py 的离线缓存（--cache tests/.deps）或隔离解包；仅 dpkg-deb -x 解包，不安装系统服务。"
+    },
+    {
+      "name": "openresty-openssl111",
+      "version": "1.1.1w-1~bookworm1",
+      "kind": "deb",
+      "url": "https://openresty.org/package/debian/pool/openresty/o/openresty-openssl111/openresty-openssl111_1.1.1w-1~bookworm1_amd64.deb",
+      "sha256": "a755b32fe0fc2d227faa8dbee9c3aa76860595a5efab49b9a7fdfebe20a3120a",
+      "sha256_source": "tests/verify_web.py:37",
+      "archive": "openresty-openssl111_1.1.1w-1~bookworm1_amd64.deb",
+      "extract_dir": "openresty",
+      "target": "openresty/usr/local/openresty/openssl111/lib/libssl.so",
+      "env": {},
+      "tests": [
+        "verify_web",
+        "verify_adapters"
+      ],
+      "module": null,
+      "notes": "OpenResty 配套 OpenSSL 1.1.1w 隔离库包。"
+    },
+    {
+      "name": "openresty-pcre",
+      "version": "8.45-2~bookworm1",
+      "kind": "deb",
+      "url": "https://openresty.org/package/debian/pool/openresty/o/openresty-pcre/openresty-pcre_8.45-2~bookworm1_amd64.deb",
+      "sha256": "9ea616345beabf3d0da8894fe1f1f7f24f57131e487ae04d2da59e621ce46bd0",
+      "sha256_source": "tests/verify_web.py:38",
+      "archive": "openresty-pcre_8.45-2~bookworm1_amd64.deb",
+      "extract_dir": "openresty",
+      "target": "openresty/usr/local/openresty/pcre/lib/libpcre.so",
+      "env": {},
+      "tests": [
+        "verify_web",
+        "verify_adapters"
+      ],
+      "module": null,
+      "notes": "OpenResty 配套 PCRE 8.45 隔离库包。"
+    },
+    {
+      "name": "openresty-zlib",
+      "version": "1.3.1-1~bookworm1",
+      "kind": "deb",
+      "url": "https://openresty.org/package/debian/pool/openresty/o/openresty-zlib/openresty-zlib_1.3.1-1~bookworm1_amd64.deb",
+      "sha256": "6235392758978451187c7d137fb03a19731ccd3ceaed87d4deb9e087fe002a02",
+      "sha256_source": "tests/verify_web.py:39",
+      "archive": "openresty-zlib_1.3.1-1~bookworm1_amd64.deb",
+      "extract_dir": "openresty",
+      "target": "openresty/usr/local/openresty/zlib/lib/libz.so",
+      "env": {},
+      "tests": [
+        "verify_web",
+        "verify_adapters"
+      ],
+      "module": null,
+      "notes": "OpenResty 配套 zlib 1.3.1 隔离库包。"
+    },
+    {
+      "name": "nginx-lua-runtime",
+      "version": "nginx 1.22.1-9+deb12u10 + libnginx-mod-http-lua 0.10.23 等 9 个 Debian 12 amd64 包",
+      "kind": "manual",
+      "url": null,
+      "sha256": null,
+      "sha256_source": null,
+      "archive": null,
+      "extract_dir": null,
+      "target": "nginx-root/usr/sbin/nginx",
+      "env": {
+        "CROWDBASTION_TEST_NGINX": "nginx-root/usr/sbin/nginx",
+        "CROWDBASTION_TEST_LUA_PREFIX": "nginx-root"
+      },
+      "tests": [
+        "test_nginx_reload",
+        "test_web_bouncer_runtime"
+      ],
+      "module": null,
+      "notes": "仓库内没有这 9 个 Debian 包的 SHA256 记录（仅见于本地审计 resources.json），因此 sha256 为 null，脚本拒绝自动下载。需人工确认 APT 索引摘要后按 tests/README.md 解包到 tests/.deps/nginx-root，或补充可信 SHA256 后再纳入自动准备。"
+    },
+    {
+      "name": "pycdlib",
+      "version": "1.14.0",
+      "kind": "python",
+      "url": null,
+      "sha256": null,
+      "sha256_source": null,
+      "archive": null,
+      "extract_dir": null,
+      "target": "pycdlib",
+      "env": {},
+      "tests": [
+        "test_vps_seed"
+      ],
+      "module": null,
+      "notes": "版本固定于 tests/requirements-integration.txt；仓库未记录 wheel SHA256，脚本不下载或安装 Python 包，仅检查模块是否可导入，安装方式为 pip install -r tests/requirements-integration.txt。"
+    }
+  ]
+}

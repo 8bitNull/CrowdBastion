@@ -28,6 +28,8 @@ trufflehog-report*.json
 
 # Local development environments, editor state and generated test output.
 /.superpowers/
+# Pinned specialist test resources downloaded by tests/prepare_specialist_deps.py.
+tests/.deps/
 node_modules/
 .pytest_cache/
 .mypy_cache/
