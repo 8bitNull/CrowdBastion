@@ -199,6 +199,164 @@ class Expected(unittest.TestCase):
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertIn('report', result.stderr.lower())
 
+    def add_multi_module_fixture(self):
+        """Add a deterministic multi-module fixture with isolated side-effect markers."""
+        self.markers = {}
+        for name in ('alpha', 'beta', 'gamma'):
+            marker = self.base / f'marker_{name}'
+            self.markers[name] = marker
+            (self.tests / f'test_{name}.py').write_text(
+                'import unittest\nfrom pathlib import Path\n'
+                'class Case(unittest.TestCase):\n'
+                f'    def test_{name}_one(self):\n'
+                f'        with Path({str(marker)!r}).open("a") as handle:\n'
+                f'            handle.write({name + "-one"!r} + "\\n")\n'
+                f'    def test_{name}_two(self):\n'
+                f'        with Path({str(marker)!r}).open("a") as handle:\n'
+                f'            handle.write({name + "-two"!r} + "\\n")\n')
+        self.config = {'version': 1, 'core': ['test_alpha', 'test_beta', 'test_gamma'],
+                       'quick': ['test_quick'], 'integration': ['test_integration'],
+                       'archive': ['test_archive']}
+        self.manifest.write_text(json.dumps(self.config))
+
+    def test_parallel_jobs_matches_serial_structure_and_side_effects(self):
+        self.add_multi_module_fixture()
+        serial_report = self.base / 'serial.json'
+        parallel_report = self.base / 'parallel.json'
+        serial = self.run_entrypoint('--tier', 'core', '--timings', str(serial_report))
+        self.assertEqual(serial.returncode, 0, serial.stderr)
+        serial_markers = {name: path.read_text() for name, path in self.markers.items()}
+        for path in self.markers.values():
+            path.unlink()
+        parallel = self.run_entrypoint('--tier', 'core', '--jobs', '2', '--timings', str(parallel_report))
+        self.assertEqual(parallel.returncode, 0, parallel.stderr)
+        data = json.loads(parallel_report.read_text())
+        baseline = json.loads(serial_report.read_text())
+        self.assertEqual(set(data), {'version', 'tier', 'modules', 'seconds', 'accepted',
+                                     'require_no_skips', 'counts', 'tests'})
+        self.assertEqual(data['version'], 1)
+        self.assertEqual(data['tier'], 'core')
+        self.assertEqual(data['modules'], [])
+        self.assertTrue(data['accepted'])
+        self.assertEqual(data['counts'], {'run': 6, 'failures': 0, 'errors': 0, 'skipped': 0,
+                                          'expected_failures': 0, 'unexpected_successes': 0})
+        self.assertEqual(data['counts'], baseline['counts'])
+        self.assertEqual([row['id'] for row in data['tests']], [row['id'] for row in baseline['tests']])
+        self.assertEqual({row['status'] for row in data['tests']}, {'passed'})
+        self.assertTrue(all(row['seconds'] >= 0 for row in data['tests']))
+        self.assertTrue(all(row['skip_reasons'] == [] for row in data['tests']))
+        self.assertGreaterEqual(data['seconds'], 0)
+        self.assertEqual({name: path.read_text() for name, path in self.markers.items()},
+                         serial_markers)
+        again = self.run_entrypoint('--tier', 'core', '--jobs', '3')
+        self.assertEqual(again.returncode, 0, again.stderr)
+
+    def test_parallel_jobs_reports_failures_fixture_errors_and_strict_skips(self):
+        (self.tests / 'test_bad.py').write_text('''import unittest
+class Failures(unittest.TestCase):
+    def test_subtest(self):
+        with self.subTest(value=1): self.assertEqual(1, 2)
+    def test_error(self):
+        raise RuntimeError('intentional parallel error')
+''')
+        (self.tests / 'test_fixture.py').write_text('''import unittest
+def setUpModule(): raise RuntimeError('intentional parallel fixture error')
+class Fixture(unittest.TestCase):
+    def test_not_run(self): pass
+''')
+        (self.tests / 'test_skipped.py').write_text('''import unittest
+class Optional(unittest.TestCase):
+    @unittest.skip('official binary unavailable')
+    def test_optional(self): pass
+''')
+        report = self.base / 'timings.json'
+        result = self.run_entrypoint('--tier', 'full', '--jobs', '3', '--timings', str(report))
+        self.assertEqual(result.returncode, 1, result.stderr)
+        data = json.loads(report.read_text())
+        self.assertFalse(data['accepted'])
+        self.assertEqual(data['counts']['failures'], 1)
+        self.assertEqual(data['counts']['errors'], 2)
+        self.assertEqual(data['counts']['skipped'], 1)
+        self.assertIn('failed', {row['status'] for row in data['tests']})
+        self.assertIn('error', {row['status'] for row in data['tests']})
+        fixture = next(row for row in data['tests'] if 'setUpModule' in row['id'])
+        self.assertIsNone(fixture['seconds'])
+        self.assertIn('official binary unavailable', result.stderr)
+        self.assertIn('intentional parallel error', result.stderr)
+        self.assertIn('intentional parallel fixture error', result.stderr)
+        strict = self.run_entrypoint('--tier', 'full', '--jobs', '2', '--require-no-skips',
+                                     '--timings', str(report))
+        self.assertEqual(strict.returncode, 1, strict.stderr)
+        strict_data = json.loads(report.read_text())
+        self.assertFalse(strict_data['accepted'])
+        self.assertIn('Required checks skipped', strict.stderr)
+        self.assertIn('Skipped checks:', strict.stderr)
+        # Without failures, strict mode alone must still reject a skip.
+        (self.tests / 'test_bad.py').unlink()
+        (self.tests / 'test_fixture.py').unlink()
+        strict = self.run_entrypoint('--tier', 'full', '--jobs', '2', '--require-no-skips',
+                                     '--timings', str(report))
+        self.assertEqual(strict.returncode, 1, strict.stderr)
+        strict_data = json.loads(report.read_text())
+        self.assertFalse(strict_data['accepted'])
+        self.assertEqual(strict_data['counts']['skipped'], 1)
+
+    def test_parallel_jobs_large_child_output_does_not_deadlock(self):
+        noisy = self.tests / 'test_noisy.py'
+        noisy.write_text(
+            'import sys, unittest\n'
+            'class Noisy(unittest.TestCase):\n'
+            '    def test_noisy(self):\n'
+            "        sys.stdout.write('o' * 500000 + '\\n')\n"
+            "        sys.stderr.write('e' * 500000 + '\\n')\n")
+        report = self.base / 'noisy.json'
+        result = self.run_entrypoint('--tier', 'full', '--module', 'test_noisy', '--jobs', '2',
+                                     '--timings', str(report))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('o' * 500000, result.stdout)
+        self.assertIn('e' * 500000, result.stderr)
+        data = json.loads(report.read_text())
+        self.assertTrue(data['accepted'])
+        self.assertEqual(data['counts']['run'], 1)
+        self.assertEqual(data['tests'][0]['status'], 'passed')
+
+    def test_invalid_jobs_and_parallel_list_keep_cli_contract(self):
+        for value in ('0', '-1', 'abc'):
+            with self.subTest(jobs=value):
+                result = self.run_entrypoint('--jobs', value)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertFalse(self.marker.exists())
+        result = self.run_entrypoint('--jobs', '2', '--list')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(result.stdout.splitlines()), 5)
+        self.assertFalse(self.marker.exists())
+        result = self.run_entrypoint('--jobs', '2', '--list', '--timings', str(self.base / 'x.json'))
+        self.assertEqual(result.returncode, 2, result.stderr)
+
+    def test_parallel_jobs_are_deterministic_and_surface_child_crash(self):
+        self.add_multi_module_fixture()
+        first = self.base / 'first.json'
+        second = self.base / 'second.json'
+        self.assertEqual(self.run_entrypoint('--tier', 'core', '--jobs', '2', '--timings', str(first)).returncode, 0)
+        self.assertEqual(self.run_entrypoint('--tier', 'core', '--jobs', '2', '--timings', str(second)).returncode, 0)
+        one = json.loads(first.read_text())
+        two = json.loads(second.read_text())
+        ids_one = [row['id'] for row in one['tests']]
+        ids_two = [row['id'] for row in two['tests']]
+        self.assertEqual(ids_one, ids_two)
+        self.assertEqual(len(set(ids_one)), 6)
+        self.assertEqual(one['counts'], two['counts'])
+        # A child that dies without writing a report is an infrastructure error (2), not success.
+        (self.tests / 'test_crash.py').write_text(
+            'import os, unittest\nclass Crash(unittest.TestCase):\n'
+            '    def test_crash(self): os._exit(7)\n')
+        result = self.run_entrypoint('--tier', 'full', '--module', 'test_alpha', '--module', 'test_crash',
+                                     '--jobs', '2', '--timings', str(self.base / 'crash.json'))
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn('test_crash', result.stderr)
+        self.assertIn('7', result.stderr)
+        self.assertFalse((self.base / 'crash.json').exists())
+
 
 import workflow_fixture
 
