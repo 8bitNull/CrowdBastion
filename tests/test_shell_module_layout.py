@@ -1,0 +1,40 @@
+"""Firewall shell module layout: moved firewall helpers live in lib/firewall.sh only."""
+import re
+from pathlib import Path
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+MAIN = ROOT / 'crowdbastion.sh'
+FIREWALL = ROOT / 'lib' / 'firewall.sh'
+FUNCTIONS = (
+    'firewall_status', 'safe_manual_ban', 'manage_admin_allowlist',
+    'diagnose_self_report',
+)
+SOURCE_LINE = 'source "${SCRIPT_DIR}/lib/firewall.sh"'
+
+
+def definitions(text):
+    return set(re.findall(r'^([A-Za-z_][A-Za-z0-9_]*)\(\) \{', text, re.M))
+
+
+class FirewallModuleLayout(unittest.TestCase):
+    def test_module_exists_and_defines_moved_helpers(self):
+        self.assertTrue(FIREWALL.is_file())
+        text = FIREWALL.read_text(encoding='utf-8')
+        found = definitions(text)
+        for name in FUNCTIONS:
+            self.assertIn(name, found)
+            self.assertEqual(text.count(name + '() {'), 1)
+
+    def test_main_sources_module_instead_of_defining_helpers(self):
+        text = MAIN.read_text(encoding='utf-8')
+        found = definitions(text)
+        for name in FUNCTIONS:
+            self.assertNotIn(name, found)
+        self.assertIn('# shellcheck source=lib/firewall.sh\n' + SOURCE_LINE, text)
+        self.assertEqual(text.count(SOURCE_LINE), 1)
+        self.assertLess(text.index('FIREWALL_DROPIN='), text.index(SOURCE_LINE))
+
+
+if __name__ == '__main__':
+    unittest.main()

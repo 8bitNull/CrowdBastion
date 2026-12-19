@@ -131,3 +131,99 @@ manage_firewall_maintenance() {
         *) log_err '无效选项。'; return 1 ;;
     esac
 }
+
+firewall_status() {
+    # 0: present, 1: confirmed absent, 2: cannot determine. Never treat errors as absence.
+    local spec mode pattern output status found=false unknown=false checked=false tool
+    spec="${FIREWALL_SPEC_CACHE:-}"
+    if [[ -z "$spec" ]]; then spec=$(python3 "${SCRIPT_DIR}/lib/crowdsec_safety.py" firewall-spec "${CS_DIR}/bouncers/crowdsec-firewall-bouncer.yaml") || return 2; fi
+    mode=${spec%%$'\n'*}; pattern=${spec#*$'\n'}
+    case "$mode" in
+        nftables) command -v nft >/dev/null 2>&1 || unknown=true ;;
+        iptables) for tool in iptables ip6tables ipset; do command -v "$tool" >/dev/null 2>&1 || unknown=true; done ;;
+        ipset) command -v ipset >/dev/null 2>&1 || unknown=true ;;
+    esac
+    for tool in nft iptables ip6tables ipset; do
+        command -v "$tool" >/dev/null 2>&1 || continue
+        checked=true
+        case "$tool" in
+            nft) output=$(nft list tables 2>/dev/null); status=$? ;;
+            iptables) output=$(iptables -S 2>/dev/null); status=$? ;;
+            ip6tables) output=$(ip6tables -S 2>/dev/null); status=$? ;;
+            ipset) output=$(ipset list -name 2>/dev/null); status=$? ;;
+        esac
+        if [[ "$status" -ne 0 ]]; then unknown=true; continue; fi
+        if printf '%s\n' "$output" | grep -Ei -- "$pattern"; then found=true; fi
+    done
+    if [[ "$found" == true ]]; then log_info '检测到防火墙资源；存在规则不等于阻断已通过流量验证。'; return 0; fi
+    if [[ "$unknown" == true || "$checked" == false ]]; then log_err '无法判断防火墙残留：检查依赖、配置或枚举失败。'; return 2; fi
+    log_info '成功枚举的防火墙后端未发现默认或已配置的 CrowdSec 资源。'
+    return 1
+}
+
+safe_manual_ban() {
+    local interfaces='[]'
+    detect_admin_ip
+    if command -v ip >/dev/null 2>&1; then
+        interfaces=$(ip -j address show) || { log_err '读取本机接口失败，拒绝封禁。'; return 1; }
+    else
+        log_err '缺少 ip 命令，不能排除本机接口地址，拒绝封禁。'
+        return 1
+    fi
+    # shellcheck disable=SC2031 # CURRENT_IP is set in this shell by detect_admin_ip; the subshell write is in install_crowdsec_core
+    python3 "${SCRIPT_DIR}/lib/crowdsec_safety.py" guard-ban "$1" "$CS_DIR" "$CURRENT_IP" "$interfaces"
+}
+
+manage_admin_allowlist() {
+    require_core && require_yaml || return 1
+    local choice address
+    log_warn '中央 AllowList 会使这些来源跳过 AppSec，并影响中央决策过滤；parser whitelist 只保护日志处理。不会自动迁移代理网段。'
+    while true; do
+        printf '\n管理员 IP 放行名单\n1. 查看\n2. 添加一个 IP\n3. 移除一个 IP\n0. 返回\n'
+        prompt choice '请选择 [0-3]: ' || return 0
+        case "$choice" in
+            1) cscli allowlists list && cscli allowlists inspect crowdsec-1key-admin ;;
+            2|3)
+                prompt address '管理员 IP（留空取消）: ' || return 0
+                [[ -n "$address" ]] || continue
+                address=$(yaml_tool normalize-ip "$address") || continue
+                confirm '确认此单个 IP 的中央 AllowList 变更（添加会跳过 AppSec）？' || continue
+                if [[ "$choice" == 2 ]]; then
+                    # Inspect before create: a server/CLI error is never an excuse to overwrite.
+                    cscli allowlists list || return 1
+                    if ! cscli allowlists inspect crowdsec-1key-admin >/dev/null 2>&1; then
+                        confirm '确认创建名为 crowdsec-1key-admin 的中央 AllowList？' || continue
+                        cscli allowlists create crowdsec-1key-admin -d 'Explicit administrator addresses managed by crowdsec-1key' || return 1
+                    fi
+                    cscli allowlists add crowdsec-1key-admin "$address" || return 1
+                    python3 "${SCRIPT_DIR}/lib/crowdsec_safety.py" record-admin "$CS_DIR" add "$address" || return 1
+                else
+                    cscli allowlists remove crowdsec-1key-admin "$address" || return 1
+                    python3 "${SCRIPT_DIR}/lib/crowdsec_safety.py" record-admin "$CS_DIR" remove "$address" || return 1
+                fi ;;
+            0) return 0 ;;
+            *) log_warn '无效选项。'; continue ;;
+        esac
+    done
+}
+
+diagnose_self_report() {
+    require_core || return 1
+    log_info '只读 Self-Report 排查：按 loopback、本机接口和明确记录的地址查询警报与决策；不探测公网地址、不自动加白或解封。'
+    log_info '核对 source_ip、触发场景及原始日志；可用 cscli alerts inspect <ID> -d 查看详情。'
+    log_info "已知公网/NAT 地址只能来自明确记录 ${CS_DIR}/crowdsec-1key-own-addresses.json（JSON IP 字符串数组）；未知公网地址不能据此排除 Self-Report。"
+    local result=0 interfaces='[]' addresses address
+    if command -v ip >/dev/null 2>&1; then
+        interfaces=$(ip -j address show) || { log_warn '接口信息不可读取，诊断不完整。'; interfaces='[]'; result=1; }
+    else log_warn '缺少 ip，未核对接口地址。'; result=1; fi
+    addresses=$(python3 "${SCRIPT_DIR}/lib/crowdsec_safety.py" known-addresses "$CS_DIR" "$interfaces") || return 1
+    while IFS= read -r address; do
+        [[ -n "$address" ]] || continue
+        cscli decisions list --ip "$address" || result=1
+        cscli alerts list --ip "$address" --limit 20 || result=1
+    done <<< "$addresses"
+    cscli parsers inspect crowdsecurity/whitelists || result=1
+    cscli allowlists list || result=1
+    log_info 'parser whitelist 只保护日志处理；中央 AllowList 会影响中央决策及 AppSec。CAPI 认证可另行明确执行 cscli capi status（会访问官方 API）。'
+    return "$result"
+}
