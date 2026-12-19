@@ -1,4 +1,4 @@
-"""Shell module layout: moved firewall, AppSec and health helpers live in lib/ only."""
+"""Shell module layout: moved firewall, AppSec, health and WebUI helpers live in lib/ only."""
 import re
 from pathlib import Path
 import unittest
@@ -20,10 +20,22 @@ APPSEC_SOURCE_LINE = 'source "${SCRIPT_DIR}/lib/appsec_audit.sh"'
 HEALTH_SUMMARY = ROOT / 'lib' / 'health_summary.sh'
 HEALTH_SUMMARY_FUNCTIONS = ('check_web_health_status',)
 HEALTH_SUMMARY_SOURCE_LINE = 'source "${SCRIPT_DIR}/lib/health_summary.sh"'
+WEBUI = ROOT / 'lib' / 'webui.sh'
+WEBUI_FUNCTIONS = (
+    'valid_port', 'webui_owned', 'webui_lapi_status', 'webui_compose_up',
+    'rollback_webui', 'deploy_web_ui', 'uninstall_web_ui',
+    'reset_webui_credentials', 'manage_web_ui',
+)
+WEBUI_SOURCE_LINE = 'source "${SCRIPT_DIR}/lib/webui.sh"'
+MAINTENANCE_SOURCE_LINE = 'source "${SCRIPT_DIR}/lib/maintenance.sh"'
 
 
 def definitions(text):
     return set(re.findall(r'^([A-Za-z_][A-Za-z0-9_]*)\(\) \{', text, re.M))
+
+
+def all_definitions(text):
+    return set(re.findall(r'^([A-Za-z_][A-Za-z0-9_]*)\(\) [({]', text, re.M))
 
 
 class FirewallModuleLayout(unittest.TestCase):
@@ -81,6 +93,26 @@ class HealthSummaryModuleLayout(unittest.TestCase):
         self.assertIn('# shellcheck source=lib/health_summary.sh\n' + HEALTH_SUMMARY_SOURCE_LINE, text)
         self.assertEqual(text.count(HEALTH_SUMMARY_SOURCE_LINE), 1)
         self.assertLess(text.index('MAINTENANCE_LOCK='), text.index(HEALTH_SUMMARY_SOURCE_LINE))
+
+
+class WebUIModuleLayout(unittest.TestCase):
+    def test_module_exists_and_defines_moved_helpers(self):
+        self.assertTrue(WEBUI.is_file())
+        text = WEBUI.read_text(encoding='utf-8')
+        found = all_definitions(text)
+        for name in WEBUI_FUNCTIONS:
+            self.assertIn(name, found)
+            self.assertEqual(len(re.findall(r'^' + re.escape(name) + r'\(\) [({]', text, re.M)), 1)
+
+    def test_main_sources_module_instead_of_defining_helpers(self):
+        text = MAIN.read_text(encoding='utf-8')
+        found = all_definitions(text)
+        for name in WEBUI_FUNCTIONS:
+            self.assertNotIn(name, found)
+        self.assertIn('# shellcheck source=lib/webui.sh\n' + WEBUI_SOURCE_LINE, text)
+        self.assertEqual(text.count(WEBUI_SOURCE_LINE), 1)
+        self.assertGreater(text.index(WEBUI_SOURCE_LINE), text.index(MAINTENANCE_SOURCE_LINE))
+        self.assertLess(text.index(WEBUI_SOURCE_LINE), text.index('install_baseline_collections() {'))
 
 
 if __name__ == '__main__':
