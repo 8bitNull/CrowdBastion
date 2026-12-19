@@ -6,36 +6,21 @@ import json
 import os
 from pathlib import Path
 import re
-import stat
 import subprocess
 import sys
 import tempfile
 import time
 
+from crowdbastion_flow_probe_config import (
+    LIMIT, read_file, run_command, _exists, _configuration_roots, _listener_identity,
+    _parse_active_acquisitions, _configuration_with_acquisitions, _stream_configuration,
+    _fingerprint_paths, config_fingerprint, _component_fingerprints,
+)
+from crowdbastion_flow_probe_state import (
+    _validated_timestamp, _pending_inventory, _parse_acceptance_history,
+)
+
 from crowdbastion_health import acquisition_state, parse_acquisition_metrics
-
-LIMIT = 1024 * 1024
-
-
-def read_file(path):
-    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
-    with os.fdopen(fd, 'rb') as stream:
-        info = os.fstat(stream.fileno())
-        if not stat.S_ISREG(info.st_mode) or info.st_size > LIMIT:
-            raise ValueError('unreadable configuration')
-        return stream.read(LIMIT + 1)
-
-
-def run_command(args, timeout):
-    # Files bound in-memory output even for a large nginx -T or broken daemon.
-    with tempfile.TemporaryFile() as output:
-        result = subprocess.run(args, stdin=subprocess.DEVNULL, stdout=output,
-                                stderr=subprocess.DEVNULL, timeout=timeout, check=False)
-        output.seek(0)
-        data = output.read(LIMIT + 1)
-        if len(data) > LIMIT:
-            raise ValueError('probe output too large')
-        return subprocess.CompletedProcess(args, result.returncode, data.decode('utf-8', errors='replace'), '')
 
 
 class Probes:
@@ -77,115 +62,6 @@ class Probes:
         return 'ok' if result.returncode == 0 else failure
 
 
-def _exists(path):
-    return path.exists() or path.is_symlink()
-
-
-def _registry(path, limitations):
-    if not _exists(path):
-        return {}
-    try:
-        value = json.loads(read_file(path))
-        if not isinstance(value, dict):
-            raise ValueError('invalid registry')
-        return value
-    except (OSError, ValueError):
-        limitations.append('已有网站登记无法读取，需核对后再修改')
-        return {}
-
-
-def _configuration_roots(cs_dir, host_root):
-    return [cs_dir, host_root/'etc/nginx', host_root/'etc/openresty',
-            host_root/'usr/share/nginx/modules-available',
-            host_root/'usr/local/openresty/nginx/conf', host_root/'etc/V2bX',
-            host_root/'usr/local/lib/crowdsec-v2bx-observer/config.json']
-
-
-def _listener_identity(address):
-    if not isinstance(address, str) or any(c in address for c in '\r\n\t'):
-        raise ValueError('invalid AppSec listener')
-    match = re.fullmatch(r'\[([^\]]+)\]:(\d+)', address)
-    if match:
-        host, port = match.groups()
-    else:
-        host, port = address.rsplit(':', 1)
-    if not port.isdecimal() or not 1 <= int(port) <= 65535:
-        raise ValueError('invalid AppSec listener port')
-    host = str(ipaddress.ip_address(host)) if host not in ('', '*') else '*'
-    return host, int(port)
-
-
-def _parse_active_acquisitions(cs_dir, deadline=None):
-    """Resolve the existing YAML setup without making YAML a fresh-host dependency."""
-    result = dict(appsec=None, paths=[], appsec_files=[], listeners=[], guard_complete=False)
-    config = cs_dir/'config.yaml'
-    if not _exists(config):
-        result.update(appsec=False, guard_complete=True)
-        return result
-    try:
-        if deadline is not None and time.monotonic() >= deadline:
-            raise ValueError('acquisition discovery budget expired')
-        import yaml
-        from crowdsec_config import acquisition_locations, appsec_sources, merged_config
-        total = 0
-
-        def preflight(path):
-            nonlocal total
-            if deadline is not None and time.monotonic() >= deadline:
-                raise ValueError('acquisition discovery budget expired')
-            path = Path(path)
-            info = path.lstat()
-            if (not stat.S_ISREG(info.st_mode) or info.st_uid not in (0, os.geteuid())
-                    or info.st_mode & 0o022):
-                raise ValueError('unsafe acquisition configuration')
-            data = read_file(path)
-            total += len(data)
-            if total > 8 * LIMIT:
-                raise ValueError('acquisition byte budget exceeded')
-            return data
-
-        preflight(config)
-        if _exists(Path(str(config)+'.local')):
-            preflight(Path(str(config)+'.local'))
-        data = merged_config(str(config))
-        service = data.get('crowdsec_service', {})
-        # Legacy minimal inventories have no explicit acquisition references.
-        # Their file guard remains useful, but AppSec presence stays unknown.
-        if isinstance(service, dict) and not service.get('acquisition_dir') and not service.get('acquisition_path'):
-            result['guard_complete'] = True
-            return result
-        directory, single, _ = acquisition_locations(cs_dir, 'crowdsec-1key-appsec.yaml')
-        directory = Path(directory)
-        result['paths'] = [directory] + ([Path(single)] if single else [])
-        if any('..' in path.parts for path in result['paths']):
-            raise ValueError('unsafe acquisition parent traversal')
-        if directory.is_symlink() or (_exists(directory) and not directory.is_dir()):
-            raise ValueError('unsafe acquisition directory')
-        files = ([Path(single)] if single and _exists(Path(single)) else [])
-        if directory.exists():
-            files.extend(sorted(path for path in directory.iterdir() if path.suffix in ('.yaml', '.yml')))
-        files = list(dict.fromkeys(files))
-        if len(files) > 512:
-            raise ValueError('too many acquisition files')
-        for path in files:
-            documents = yaml.safe_load_all(preflight(path))
-            if any(doc is not None and not isinstance(doc, dict) for doc in documents):
-                raise ValueError('invalid acquisition document')
-        documents = appsec_sources(cs_dir)
-        listeners = sorted({_listener_identity(doc.get('listen_addr')) for _, doc in documents})
-        if deadline is not None and time.monotonic() >= deadline:
-            raise ValueError('acquisition discovery budget expired')
-        result.update(appsec=bool(documents), appsec_files=sorted({Path(path) for path, _ in documents}),
-                      listeners=listeners, guard_complete=True)
-    except ImportError:
-        pass
-    except (OSError, TypeError, ValueError, RuntimeError):
-        pass
-    except yaml.YAMLError:
-        pass
-    return result
-
-
 def _active_acquisitions(cs_dir, deadline=None):
     """Bound optional YAML parsing as well as system commands by the shared budget."""
     unknown = dict(appsec=None, paths=[], appsec_files=[], listeners=[], guard_complete=False)
@@ -212,132 +88,17 @@ def _active_acquisitions(cs_dir, deadline=None):
     except (OSError, TypeError, ValueError, subprocess.TimeoutExpired):
         return unknown
 
-
-def _configuration_with_acquisitions(roots, acquisitions):
-    return roots + [path for path in acquisitions['paths']
-                    if not any(path.is_relative_to(root) for root in roots)]
-
-
-def _stream_configuration(path, digest, remaining, deadline):
-    """Hash regular trusted files without raising the text/JSON probe memory limit."""
-    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
-    with os.fdopen(fd, 'rb') as stream:
-        before = os.fstat(stream.fileno())
-        if (not stat.S_ISREG(before.st_mode) or before.st_uid not in (0, os.geteuid())
-                or before.st_mode & 0o022 or before.st_size > remaining):
-            raise ValueError('unsafe or over-budget configuration')
-        size = 0
-        while True:
-            if deadline is not None and time.monotonic() >= deadline:
-                raise ValueError('configuration budget expired')
-            chunk = stream.read(min(65536, remaining-size+1))
-            if not chunk:
-                break
-            size += len(chunk)
-            if size > remaining:
-                raise ValueError('configuration byte budget exceeded')
-            digest.update(chunk)
-        after = os.fstat(stream.fileno())
-        if (before.st_size, before.st_mtime_ns, before.st_ctime_ns) != (after.st_size, after.st_mtime_ns, after.st_ctime_ns):
-            raise ValueError('configuration changed while hashing')
-        return size
-
-
-def _fingerprint_paths(paths, allowed, deadline=None, excluded=()):
-    digest = hashlib.sha256(b'crowdbastion-flow-validator-v1\0')
-    complete = True
-    count = 0
-    total = 0
-    for root in paths:
-        if deadline is not None and time.monotonic() >= deadline:
-            return digest.hexdigest(), False
-        digest.update(str(root).encode())
-        if not _exists(root):
-            digest.update(b'absent\0')
-            continue
-        try:
-            if root.is_dir() and not root.is_symlink():
-                entries = os.walk(root, followlinks=False, onerror=lambda e: (_ for _ in ()).throw(e))
-            else:
-                entries = [(root.parent, [], [root.name])]
-            for base, dirs, files in entries:
-                if deadline is not None and time.monotonic() >= deadline:
-                    return digest.hexdigest(), False
-                dirs[:] = sorted(d for d in dirs if d != '__pycache__' and Path(base)/d not in excluded)
-                for name in sorted(files + [d for d in dirs if (Path(base)/d).is_symlink()]):
-                    count += 1
-                    if count > 512 or total > 8 * LIMIT or (deadline is not None and time.monotonic() >= deadline):
-                        return digest.hexdigest(), False
-                    path = Path(base)/name
-                    digest.update(str(path).encode() + b'\0')
-                    try:
-                        if path.is_symlink():
-                            digest.update(os.fsencode(os.readlink(path)))
-                            resolved = path.resolve(strict=True)
-                            if not any(resolved.is_relative_to(parent) for parent in allowed):
-                                raise ValueError('external config link')
-                            source = resolved
-                        else:
-                            source = path
-                        total += _stream_configuration(source, digest, 8 * LIMIT-total, deadline)
-                    except (OSError, RuntimeError, ValueError):
-                        complete = False
-                    digest.update(b'\0')
-        except (OSError, ValueError):
-            complete = False
-    return digest.hexdigest(), complete
-
-
-def config_fingerprint(cs_dir, host_root=None, deadline=None, acquisitions=None):
-    """Bounded active-config guard; Hub cache is rebuildable, enabled links are hashed."""
-    cs_dir = Path(cs_dir)
-    host_root = Path(host_root) if host_root is not None else cs_dir.parent.parent
-    acquisitions = acquisitions if acquisitions is not None else _active_acquisitions(cs_dir, deadline)
-    roots = _configuration_with_acquisitions(_configuration_roots(cs_dir, host_root), acquisitions)
-    # Explicit acquisition inputs remain active even under the otherwise
-    # rebuildable Hub tree, so the cache exclusion must not hide them.
-    roots += [path for path in acquisitions['paths'] if path.is_relative_to(cs_dir/'hub') and path not in roots]
-    # The downloaded Hub tree is not active configuration. Its enabled symlink
-    # targets are still streamed by the traversal of parsers/scenarios/collections.
-    if any(root.is_symlink() for root in roots):
-        return hashlib.sha256(b'unsafe configuration root').hexdigest(), False
-    modules = host_root/'usr/share/nginx/modules-available'
-    if _exists(modules):
-        from crowdbastion_ux import validate_private_destination
-        try:
-            validate_private_destination(modules/'.crowdbastion-probe')
-        except (OSError, ValueError):
-            return hashlib.sha256(b'unsafe module configuration directory').hexdigest(), False
-    value, complete = _fingerprint_paths(roots, roots, deadline, excluded=(cs_dir/'hub',))
-    return value, complete and acquisitions['guard_complete']
-
-
-def _component_fingerprints(cs_dir, host_root, deadline, acquisitions=None):
-    acquisitions = acquisitions if acquisitions is not None else _active_acquisitions(cs_dir, deadline)
-    roots = _configuration_with_acquisitions(_configuration_roots(cs_dir, host_root), acquisitions)
-    groups = {
-        'core': [cs_dir/name for name in ('config.yaml', 'config.yaml.local', 'local_api_credentials.yaml',
-                                         'online_api_credentials.yaml', 'simulation.yaml', 'contexts', 'patterns',
-                                         'parsers', 'scenarios', 'postoverflows', 'collections', 'acquis.yaml', 'acquis.d')],
-        'firewall': [cs_dir/'bouncers'/name for name in ('crowdsec-firewall-bouncer.yaml',
-                    'crowdsec-firewall-bouncer.yaml.local', 'crowdsec-firewall-bouncer.yaml.remote.json')],
-        'appsec': [cs_dir/name for name in ('appsec-configs', 'appsec-rules')],
-        'proxy': [host_root/'etc/V2bX/config.json', host_root/'usr/local/lib/crowdsec-v2bx-observer/config.json'],
-    }
-    groups['core'] = _configuration_with_acquisitions(groups['core'], acquisitions)
-    groups['appsec'] += acquisitions['appsec_files']
-    result = {}
-    for kind, paths in groups.items():
-        if ((kind == 'appsec' and acquisitions['appsec'] is None)
-                or (kind == 'core' and not acquisitions['guard_complete'])):
-            result[kind] = None
-            continue
-        value, complete = _fingerprint_paths(paths, roots, deadline)
-        if kind == 'appsec' and complete:
-            locations = json.dumps([str(path) for path in acquisitions['paths']], separators=(',', ':'))
-            value = hashlib.sha256((value+'\0'+locations).encode()).hexdigest()
-        result[kind] = value if complete else None
-    return result
+def _registry(path, limitations):
+    if not _exists(path):
+        return {}
+    try:
+        value = json.loads(read_file(path))
+        if not isinstance(value, dict):
+            raise ValueError('invalid registry')
+        return value
+    except (OSError, ValueError):
+        limitations.append('已有网站登记无法读取，需核对后再修改')
+        return {}
 
 
 def _target(identity, label, runtime, network, effective, owned=False, connected=False, transport=False):
@@ -591,148 +352,6 @@ def _audit_transport(item, name, registry, probes):
         return True
     except (KeyError, TypeError, ValueError):
         return False
-
-
-def _validated_timestamp(value):
-    # Compare integers before any float conversion, including giant JSON ints.
-    # This also rejects NaN/infinity and excludes bool's integer subclassing.
-    if type(value) not in (int, float) or not 0 <= value <= 253402300799:
-        raise ValueError('invalid timestamp')
-    return value
-
-
-def _pending_inventory(state_dir, deadline):
-    """An incomplete recovery inventory must never authorize another change."""
-    from crowdbastion_ux import validate_private_destination
-    pending, complete = [], True
-
-    def budget():
-        if time.monotonic() >= deadline:
-            raise ValueError('pending inventory budget expired')
-
-    def directory(path):
-        validate_private_destination(path/'scan', missing_parents=True)
-        return _exists(path)
-
-    total = 0
-    def record(path):
-        nonlocal total
-        budget()
-        validate_private_destination(path)
-        data = read_file(path)
-        total += len(data)
-        if len(data) > LIMIT or total > 8 * LIMIT:
-            raise ValueError('pending inventory byte budget exceeded')
-        def unique(pairs):
-            value = {}
-            for key, item in pairs:
-                if key in value:
-                    raise ValueError('duplicate transaction field')
-                value[key] = item
-            return value
-        def invalid_constant(_):
-            raise ValueError('nonfinite transaction value')
-        value = json.loads(data, object_pairs_hook=unique, parse_constant=invalid_constant)
-        if not isinstance(value, dict):
-            raise ValueError('invalid transaction record')
-        budget()
-        return value
-
-    migration = state_dir/'firewall-migration'
-    try:
-        if directory(migration):
-            budget()
-            terminal = False
-            for name in ('committed', 'rolled-back'):
-                marker = migration/name
-                validate_private_destination(marker)
-                terminal = _exists(marker) or terminal
-            if not terminal:
-                pending.append({'kind': 'firewall', 'state': 'migration_pending'})
-            budget()
-    except (OSError, ValueError, RuntimeError):
-        complete = False
-
-    tx_root = state_dir/'changes'
-    try:
-        if not directory(tx_root):
-            return pending, complete
-        budget()
-        states = {'arming', 'applying', 'staged', 'verified', 'rolling_back',
-                  'rollback_incomplete', 'committed', 'rolled_back'}
-        transaction_count = 0
-        with os.scandir(tx_root) as entries:
-            for count, entry in enumerate(entries, 1):
-                budget()
-                if count > 130:  # 128 transactions plus the two engine metadata files.
-                    raise ValueError('pending inventory entry budget exceeded')
-                path = Path(entry.path)
-                if entry.name == '.lock':
-                    validate_private_destination(path)
-                    continue
-                if entry.name == '.crowdbastion-managed':
-                    marker = record(path)
-                    if (set(marker) != {'version'} or type(marker['version']) is not int or marker['version'] != 1
-                            or tx_root.stat().st_mode & 0o077):
-                        raise ValueError('invalid transaction ownership marker')
-                    continue
-                if not re.fullmatch(r'[0-9a-f]{32}', entry.name) or not entry.is_dir(follow_symlinks=False):
-                    raise ValueError('unsafe transaction directory')
-                transaction_count += 1
-                if transaction_count > 128:
-                    raise ValueError('pending transaction count exceeded')
-                manifest = record(path/'manifest.json')
-                journal = record(path/'journal.json')
-                kind, state = manifest.get('kind'), journal.get('state')
-                if kind not in ('network', 'port-policy') or not isinstance(state, str) or state not in states:
-                    raise ValueError('invalid transaction kind or state')
-                for value in (manifest, journal):
-                    if 'version' in value and (type(value['version']) is not int or value['version'] != 1):
-                        raise ValueError('invalid transaction version')
-                if 'id' in manifest and manifest['id'] != entry.name:
-                    raise ValueError('invalid transaction identity')
-                if 'effects' in manifest and (not isinstance(manifest['effects'], list)
-                        or any(not isinstance(effect, dict) or set(effect) != {'resource', 'before', 'after'}
-                               for effect in manifest['effects'])):
-                    raise ValueError('invalid transaction effects')
-                if 'items' in journal and (not isinstance(journal['items'], list)
-                        or any(not isinstance(item, str) or item not in ('planned', 'started', 'done', 'reverted')
-                               for item in journal['items'])
-                        or ('effects' in manifest and len(journal['items']) != len(manifest['effects']))):
-                    raise ValueError('invalid transaction item states')
-                if ('errors' in journal and not isinstance(journal['errors'], list)
-                        or 'metadata' in manifest and not isinstance(manifest['metadata'], dict)
-                        or 'runtime' in manifest and not isinstance(manifest['runtime'], dict)):
-                    raise ValueError('invalid transaction metadata')
-                expiry = _validated_timestamp(journal.get('deadline'))
-                if 'manifest_sha256' in journal:
-                    canonical = json.dumps(manifest, sort_keys=True, separators=(',', ':'), ensure_ascii=True).encode()
-                    if journal['manifest_sha256'] != hashlib.sha256(canonical).hexdigest():
-                        raise ValueError('changed transaction manifest')
-                if state not in ('committed', 'rolled_back'):
-                    pending.append({'kind': kind, 'state': state, 'deadline': expiry})
-        budget()
-    except (OSError, ValueError, TypeError, RuntimeError):
-        complete = False
-    return pending, complete
-
-
-def _parse_acceptance_history(cs_dir, path):
-    """Worker body: one legacy content fingerprint serves summary and applicability."""
-    unavailable = dict(valid=False, summary='历史验收记录无法完整核验，请重新验证具体入口。')
-    try:
-        from crowdbastion_ux import acceptance_summary, tree_fingerprint
-        record = json.loads(read_file(path))
-        if not isinstance(record, dict):
-            raise ValueError('invalid acceptance record')
-        stamp = _validated_timestamp(record.get('time'))
-        current = tree_fingerprint(cs_dir)
-        now = time.time()
-        summary = acceptance_summary(path, cs_dir, now=now, fingerprint=current)
-        return dict(valid=record['code'] == 0 and 0 <= now-stamp <= 86400 and record['fingerprint'] == current,
-                    summary=summary)
-    except (OSError, OverflowError, ValueError, TypeError, KeyError, RuntimeError):
-        return unavailable
 
 
 def _acceptance_history(cs_dir, path, deadline):
