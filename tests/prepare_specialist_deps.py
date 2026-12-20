@@ -4,9 +4,16 @@
 Reads ``tests/specialist-deps.json``. Every downloadable resource must carry a
 SHA256 recorded in this repository (see ``sha256_source``); entries without a
 trusted digest (``"sha256": null``) are never downloaded automatically and are
-reported as requiring manual confirmation. Only the Python standard library is
-used. Downloads are HTTPS-only, written to a temporary file, hashed, and moved
-into place only after the digest matches.
+reported as requiring manual confirmation. ``kind: "debs"`` resources group
+several pinned Debian packages (each with its own HTTPS URL and SHA256) that
+are verified individually and unpacked together into one ``extract_dir`` with
+``dpkg-deb -x`` (never installed). Only the Python standard library is used.
+Downloads are HTTPS-only, written to a temporary file, hashed, and moved into
+place only after the digest matches. Members of ``debs`` packages are inspected
+before extraction: path traversal, absolute symlinks, symlinks escaping the
+extraction prefix, hard links and special file types are rejected; links that
+stay inside the extraction prefix are kept because the runtime libraries
+resolve their sonames through them.
 
 Exit status: 0 when every selected resource is ready, 1 when any selected
 resource is missing, unverified or mismatched, 2 on usage/manifest errors.
@@ -17,6 +24,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import posixpath
 import re
 import shlex
 import shutil
@@ -29,7 +37,8 @@ import urllib.request
 SCRIPT_DIR = Path(__file__).resolve().parent
 DEFAULT_MANIFEST = SCRIPT_DIR / 'specialist-deps.json'
 DEFAULT_DEST_NAME = '.deps'
-KINDS = ('tar', 'deb', 'archive', 'manual', 'python')
+KINDS = ('tar', 'deb', 'debs', 'archive', 'manual', 'python')
+SIMPLE_NAME_RE = re.compile(r'[A-Za-z0-9._+~-]+')
 SHA256_RE = re.compile(r'^[0-9a-f]{64}$')
 CHUNK = 1024 * 1024
 
@@ -83,10 +92,51 @@ def validate_manifest(data):
             if not isinstance(entry['sha256_source'], str) or not entry['sha256_source']:
                 raise ManifestError(f'{name}: 有 sha256 时必须填写 sha256_source')
         url = entry['url']
-        if kind in ('tar', 'deb', 'archive'):
+        if kind == 'debs':
+            if url is not None or sha is not None or entry['sha256_source'] is not None:
+                raise ManifestError(f'{name}: debs 资源不应设置顶层 url/sha256/sha256_source')
+            if entry['archive'] is not None:
+                raise ManifestError(f'{name}: debs 资源不应设置 archive')
+            packages = entry.get('packages')
+            if not isinstance(packages, list) or not packages:
+                raise ManifestError(f'{name}: debs 资源需要非空 packages 数组')
+            if not isinstance(entry['extract_dir'], str) or not entry['extract_dir']:
+                raise ManifestError(f'{name}: debs 资源需要 extract_dir')
+            check_relative(entry['extract_dir'], f'{name}: extract_dir')
+            if not isinstance(entry['target'], str) or not entry['target']:
+                raise ManifestError(f'{name}: target 必须是非空相对路径')
+            check_relative(entry['target'], f'{name}: target')
+            if not entry['target'].startswith(entry['extract_dir'].rstrip('/') + '/'):
+                raise ManifestError(f'{name}: target 必须位于 extract_dir 之内')
+            seen_archives = set()
+            for index, package in enumerate(packages):
+                label = f'{name}: packages[{index}]'
+                if not isinstance(package, dict):
+                    raise ManifestError(f'{label} 必须是对象')
+                for field in ('name', 'version', 'url', 'sha256', 'sha256_source', 'archive', 'notes'):
+                    if field not in package:
+                        raise ManifestError(f'{label}: 缺少字段 {field}')
+                extra = set(package) - {'name', 'version', 'url', 'sha256', 'sha256_source', 'archive', 'notes'}
+                if extra:
+                    raise ManifestError(f'{label}: 未知字段 {", ".join(sorted(extra))}')
+                for field in ('name', 'version', 'notes'):
+                    if not isinstance(package[field], str) or not package[field]:
+                        raise ManifestError(f'{label}: {field} 必须是非空字符串')
+                if not isinstance(package['url'], str) or not package['url'].startswith('https://'):
+                    raise ManifestError(f'{label}: url 必须是 https:// 地址')
+                if not isinstance(package['archive'], str) or not SIMPLE_NAME_RE.fullmatch(package['archive']):
+                    raise ManifestError(f'{label}: archive 必须是简单文件名')
+                if package['archive'] in seen_archives:
+                    raise ManifestError(f'{label}: archive 文件名重复')
+                seen_archives.add(package['archive'])
+                if not isinstance(package['sha256'], str) or not SHA256_RE.fullmatch(package['sha256']):
+                    raise ManifestError(f'{label}: sha256 必须是 64 位小写 hex')
+                if not isinstance(package['sha256_source'], str) or not package['sha256_source']:
+                    raise ManifestError(f'{label}: 必须填写 sha256_source')
+        elif kind in ('tar', 'deb', 'archive'):
             if not isinstance(url, str) or not url.startswith('https://'):
                 raise ManifestError(f'{name}: url 必须是 https:// 地址')
-            if not isinstance(entry['archive'], str) or not re.fullmatch(r'[A-Za-z0-9._+~-]+', entry['archive']):
+            if not isinstance(entry['archive'], str) or not SIMPLE_NAME_RE.fullmatch(entry['archive']):
                 raise ManifestError(f'{name}: archive 必须是简单文件名')
             if not isinstance(entry['target'], str) or not entry['target']:
                 raise ManifestError(f'{name}: target 必须是非空相对路径')
@@ -203,6 +253,62 @@ def extract_tar(archive, extract_dir):
             shutil.rmtree(staging, ignore_errors=True)
 
 
+def _check_deb_member(member):
+    """Reject traversal and special members; allow links that stay in the prefix."""
+    name = member.name
+    if not isinstance(name, str) or not name:
+        raise ValueError('归档成员名为空')
+    if name.startswith('/'):
+        raise ValueError(f'归档成员路径无效（绝对路径）: {name}')
+    normalized = posixpath.normpath(name)
+    if normalized == '..' or normalized.startswith('../'):
+        raise ValueError(f'归档成员路径无效（路径穿越）: {name}')
+    if member.isdir() or member.isfile():
+        return
+    if member.issym():
+        link = member.linkname
+        if not link:
+            raise ValueError(f'符号链接缺少目标: {name}')
+        if link.startswith('/'):
+            raise ValueError(f'归档包含指向绝对路径的符号链接: {name} -> {link}')
+        resolved = posixpath.normpath(posixpath.join(posixpath.dirname(normalized), link))
+        if resolved == '..' or resolved.startswith('../'):
+            raise ValueError(f'归档包含越出解包目录的符号链接: {name} -> {link}')
+        return
+    if member.islnk():
+        raise ValueError(f'归档包含不支持的硬链接成员: {name}')
+    raise ValueError(f'归档包含不支持的成员类型（设备/管道等）: {name}')
+
+
+def inspect_deb(archive):
+    """Validate every member of a .deb data tarball without extracting it."""
+    tool = shutil.which('dpkg-deb')
+    if not tool:
+        raise RuntimeError('需要 dpkg-deb 解包 Debian 包（不安装系统服务）')
+    with tempfile.TemporaryFile() as errors:
+        process = subprocess.Popen([tool, '--fsys-tarfile', str(archive)],
+                                   stdout=subprocess.PIPE, stderr=errors)
+        try:
+            try:
+                with tarfile.open(fileobj=process.stdout, mode='r|') as tar:
+                    for member in tar:
+                        _check_deb_member(member)
+            except (tarfile.TarError, EOFError) as error:
+                raise ValueError(f'无法读取 Debian 包内容: {error}') from error
+            finally:
+                if process.stdout is not None:
+                    process.stdout.close()
+            return_code = process.wait(timeout=120)
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+        if return_code != 0:
+            errors.seek(0)
+            message = errors.read().decode('utf-8', 'replace').strip()
+            raise RuntimeError(f'dpkg-deb --fsys-tarfile 失败: {message}')
+
+
 def extract_deb(archive, extract_dir):
     tool = shutil.which('dpkg-deb')
     if not tool:
@@ -215,10 +321,71 @@ def extract_deb(archive, extract_dir):
         raise RuntimeError(f'dpkg-deb -x 失败: {result.stderr.strip()}')
 
 
+def extract_debs(archives, extract_dir):
+    """Validate all packages first, then unpack them into one fresh directory."""
+    for archive in archives:
+        inspect_deb(archive)
+    extract_dir = Path(extract_dir)
+    parent = extract_dir.parent
+    parent.mkdir(parents=True, exist_ok=True)
+    staging = Path(tempfile.mkdtemp(prefix='.' + extract_dir.name + '.', dir=parent))
+    os.chmod(staging, 0o755)
+    try:
+        tool = shutil.which('dpkg-deb')
+        if not tool:
+            raise RuntimeError('需要 dpkg-deb 解包 Debian 包（不安装系统服务）')
+        for archive in archives:
+            result = subprocess.run([tool, '-x', str(archive), str(staging)],
+                                    capture_output=True, text=True, timeout=120)
+            if result.returncode != 0:
+                raise RuntimeError(f'dpkg-deb -x 失败 ({Path(archive).name}): {result.stderr.strip()}')
+        if extract_dir.exists():
+            shutil.rmtree(extract_dir)
+        os.replace(staging, extract_dir)
+    finally:
+        if staging.exists():
+            shutil.rmtree(staging, ignore_errors=True)
+
+
 def manual_ready(entry, dest):
     if entry['kind'] == 'python':
         return importlib.util.find_spec(entry['target']) is not None
     return (Path(dest) / entry['target']).exists()
+
+
+def _verify_archive(name, archive, sha, log):
+    if not archive.is_file():
+        log(f'[missing] {name}: 缺少 {archive}')
+        return False
+    actual = sha256_file(archive)
+    if actual != sha:
+        log(f'[mismatch] {name}: {archive} SHA256 不匹配（期望 {sha}，实际 {actual}）')
+        return False
+    log(f'[verified] {name}: {archive}')
+    return True
+
+
+def _fetch_archive(name, url, archive, sha, *, offline, log):
+    if archive.exists():
+        actual = sha256_file(archive)
+        if actual != sha:
+            log(f'[mismatch] {name}: 已存在的 {archive} SHA256 不匹配（期望 {sha}，实际 {actual}），拒绝覆盖')
+            return False
+        log(f'[cached] {name}: {archive}')
+        return True
+    if offline:
+        log(f'[offline] {name}: 缺少 {archive}，离线模式不下载')
+        return False
+    try:
+        log(f'[download] {name}: {url}')
+        download(url, archive, sha)
+    except Exception as error:  # noqa: BLE001 - report per-resource failure
+        log(f'[failed] {name}: 下载或校验失败: {error}')
+        if archive.exists() and sha256_file(archive) != sha:
+            archive.unlink()
+        return False
+    log(f'[verified] {name}: {archive}')
+    return True
 
 
 def prepare_resource(entry, dest, *, verify_only, offline, log):
@@ -240,6 +407,8 @@ def prepare_resource(entry, dest, *, verify_only, offline, log):
                 if kind == 'manual' else '请执行 pip install -r tests/requirements-integration.txt')
         log(f'[missing] {name}: 清单 sha256 为 null，拒绝自动下载；{hint}')
         return 'failed', {}
+    if kind == 'debs':
+        return _prepare_debs(entry, dest, verify_only=verify_only, offline=offline, log=log)
     if sha is None:
         log(f'[refused] {name}: 清单缺少可信 SHA256，拒绝自动下载；请人工确认后填入 sha256 与 sha256_source')
         return 'failed', {}
@@ -248,38 +417,15 @@ def prepare_resource(entry, dest, *, verify_only, offline, log):
         return 'failed', {}
     archive = dest / entry['archive']
     if verify_only:
-        if not archive.is_file():
-            log(f'[missing] {name}: 缺少 {archive}')
-            return 'failed', {}
-        actual = sha256_file(archive)
-        if actual != sha:
-            log(f'[mismatch] {name}: {archive} SHA256 不匹配（期望 {sha}，实际 {actual}）')
+        if not _verify_archive(name, archive, sha, log):
             return 'failed', {}
         target = entry.get('target')
         if target and not (dest / target).exists():
             log(f'[missing] {name}: 已校验归档但缺少目标 {dest / target}')
             return 'failed', {}
-        log(f'[verified] {name}: {archive}')
         return 'ok', entry['env']
-    if archive.exists():
-        actual = sha256_file(archive)
-        if actual != sha:
-            log(f'[mismatch] {name}: 已存在的 {archive} SHA256 不匹配（期望 {sha}，实际 {actual}），拒绝覆盖')
-            return 'failed', {}
-        log(f'[cached] {name}: {archive}')
-    else:
-        if offline:
-            log(f'[offline] {name}: 缺少 {archive}，离线模式不下载')
-            return 'failed', {}
-        try:
-            log(f'[download] {name}: {entry["url"]}')
-            download(entry['url'], archive, sha)
-        except Exception as error:  # noqa: BLE001 - report per-resource failure
-            log(f'[failed] {name}: 下载或校验失败: {error}')
-            if archive.exists() and sha256_file(archive) != sha:
-                archive.unlink()
-            return 'failed', {}
-        log(f'[verified] {name}: {archive}')
+    if not _fetch_archive(name, entry['url'], archive, sha, offline=offline, log=log):
+        return 'failed', {}
     try:
         if kind == 'tar' and not (dest / entry['target']).exists():
             extract_tar(archive, dest / entry['extract_dir'])
@@ -291,6 +437,42 @@ def prepare_resource(entry, dest, *, verify_only, offline, log):
     target = entry['target']
     if target and not (dest / target).exists():
         log(f'[failed] {name}: 解包后缺少目标 {dest / target}')
+        return 'failed', {}
+    return 'ok', entry['env']
+
+
+def _prepare_debs(entry, dest, *, verify_only, offline, log):
+    name = entry['name']
+    packages = entry['packages']
+    archives = []
+    for package in packages:
+        label = f'{name}/{package["name"]}'
+        sha = package['sha256']
+        if not isinstance(sha, str) or not SHA256_RE.fullmatch(sha):
+            log(f'[refused] {label}: sha256 格式无效')
+            return 'failed', {}
+        archive = dest / package['archive']
+        archives.append(archive)
+        if verify_only:
+            if not _verify_archive(label, archive, sha, log):
+                return 'failed', {}
+        elif not _fetch_archive(label, package['url'], archive, sha, offline=offline, log=log):
+            return 'failed', {}
+    target = dest / entry['target']
+    if verify_only:
+        if not target.exists():
+            log(f'[missing] {name}: 已校验全部 {len(packages)} 个包但缺少目标 {target}')
+            return 'failed', {}
+        log(f'[verified] {name}: {len(packages)} 个包与目标 {target}')
+        return 'ok', entry['env']
+    if not target.exists():
+        try:
+            extract_debs(archives, dest / entry['extract_dir'])
+        except Exception as error:  # noqa: BLE001
+            log(f'[failed] {name}: 解包失败: {error}')
+            return 'failed', {}
+    if not target.exists():
+        log(f'[failed] {name}: 解包后缺少目标 {target}')
         return 'failed', {}
     return 'ok', entry['env']
 

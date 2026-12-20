@@ -212,4 +212,8 @@
 - [2026-11-04 全量严格零跳过验收](2026-11-04-full-strict-validation.md)：1,669 项全部通过、零跳过，报告 `accepted=true`。
 - [2026-11-04 剩余 44 项专项依赖与验证](2026-11-04-specialist-dependency-validation.md)：补齐并实际执行剩余 44 项专项测试，全部通过。
 
+### 2026-12-20 专项依赖补全与 CI full 门禁
+
+- [2026-12-20 专项依赖补全：Lua Nginx 运行时固定摘要](2026-12-20-specialist-dependency-completion.md)：将 `nginx-lua-runtime` 的 9 个 Debian 12 包改为固定 URL + SHA256 自动准备，CI `full` job 准备全部固定资源并去掉 `continue-on-error`。
+
 更多历史记录与测试方法见 [验证记录](../verification.md)，运维入口见 [文档索引](../README.md)。证据目录的哈希清单用于核对归档内容；不随文档整理移动或改写原始数据。

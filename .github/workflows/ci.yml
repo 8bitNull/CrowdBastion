@@ -107,14 +107,13 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    # Nightly is observational for now: the full suite includes official-plugin,
-    # Lua Nginx, pinned Web archive and gost modules that require fixed-version
-    # official resources not shipped in the repository (CROWDSEC_TEST_RELEASE,
-    # CROWDBASTION_TEST_NGINX/LUA_PREFIX, the OpenResty/lua-resty-http archives
-    # and GOST_TEST_BINARY). Missing resources skip instead of running, so
-    # --require-no-skips rejects the run; tighten this gate once pinned
-    # resources are provisioned reproducibly.
-    continue-on-error: true
+    # Release gate: every fixed-version resource the full suite can skip on
+    # (CrowdSec v1.8.1 release, official gost binary, pinned Web archives, the
+    # OpenResty packages and the nine-package Lua Nginx runtime) is pinned by
+    # URL and SHA256 in tests/specialist-deps.json, downloaded and verified by
+    # tests/prepare_specialist_deps.py, and exported through tests/.deps/env.sh.
+    # Missing or mismatched resources fail the prepare step, and
+    # --require-no-skips rejects any remaining skip. No continue-on-error.
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -128,9 +127,13 @@ jobs:
           # it is separate from setup-python and needs PyYAML as well.
           sudo apt-get update
           sudo apt-get install -y python3-yaml
+      - name: Prepare pinned specialist test resources
+        run: python3 tests/prepare_specialist_deps.py --dest tests/.deps
       - name: Run full tier as root
         run: |
           # Same sudo/root rationale as the quick job: the unprivileged runner
           # user cannot exercise root-only guards, ownership checks or locks.
+          # `env "PATH=$PATH"` keeps the setup-python interpreter (PyYAML,
+          # pycdlib); env.sh exports the verified resource paths.
           sudo env "PATH=$PATH" PYTHONDONTWRITEBYTECODE=1 \
-            python3 tests/run_tests.py --tier full --require-no-skips
+            bash -c 'source tests/.deps/env.sh && exec python3 tests/run_tests.py --tier full --require-no-skips'

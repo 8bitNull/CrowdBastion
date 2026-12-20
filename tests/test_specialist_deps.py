@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -54,6 +55,108 @@ def make_tar(path, members):
 
 def sha256_bytes(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def _ar_member(out, name, data):
+    header = (f'{name:<16}{0:<12}{0:<6}{0:<6}{100644:<8}{len(data):<10}`\n').encode('ascii')
+    out.write(header)
+    out.write(data)
+    if len(data) % 2:
+        out.write(b'\n')
+
+
+def make_deb(path, members):
+    """Build a small standard Debian 2.0 package (ar + control.tar.gz + data.tar.gz)."""
+    control_tar = io.BytesIO()
+    with tarfile.open(fileobj=control_tar, mode='w:gz') as tar:
+        info = tarfile.TarInfo('./control')
+        data = b'Package: sample\nVersion: 1.0\nArchitecture: all\nMaintainer: x <x@example.invalid>\nDescription: x\n'
+        info.size = len(data)
+        info.mode = 0o644
+        tar.addfile(info, io.BytesIO(data))
+    data_tar = io.BytesIO()
+    with tarfile.open(fileobj=data_tar, mode='w:gz') as tar:
+        for name, payload, kind, link in members:
+            info = tarfile.TarInfo(name)
+            if kind == 'dir':
+                info.type = tarfile.DIRTYPE
+                info.mode = 0o755
+                tar.addfile(info)
+            elif kind == 'symlink':
+                info.type = tarfile.SYMTYPE
+                info.linkname = link
+                tar.addfile(info)
+            elif kind == 'hardlink':
+                info.type = tarfile.LNKTYPE
+                info.linkname = link
+                tar.addfile(info)
+            else:
+                info.mode = 0o755
+                info.size = len(payload)
+                tar.addfile(info, io.BytesIO(payload))
+    path = Path(path)
+    with open(path, 'wb') as out:
+        out.write(b'!<arch>\n')
+        _ar_member(out, 'debian-binary', b'2.0\n')
+        _ar_member(out, 'control.tar.gz', control_tar.getvalue())
+        _ar_member(out, 'data.tar.gz', data_tar.getvalue())
+    return path
+
+
+def deb_members(extra=()):
+    return [
+        ('./usr/', b'', 'dir', None),
+        ('./usr/sbin/', b'', 'dir', None),
+        ('./usr/sbin/nginx', b'#!/bin/sh\nexit 0\n', 'file', None),
+        ('./usr/lib/', b'', 'dir', None),
+        ('./usr/lib/modules/', b'', 'dir', None),
+        ('./usr/lib/modules/lua.so', b'lua module', 'file', None),
+        ('./usr/lib/libx.so.1.0', b'lib', 'file', None),
+        ('./usr/lib/libx.so.1', b'', 'symlink', 'libx.so.1.0'),
+        *extra,
+    ]
+
+
+def synthetic_debs_manifest(tmp, *, packages=None, target='nginx-root/usr/sbin/nginx',
+                           extract='nginx-root', url='https://example.invalid/a.deb'):
+    """Build a two-package debs manifest with real .deb files next to it."""
+    tmp = Path(tmp)
+    if packages is None:
+        first = make_deb(tmp / 'one.deb', deb_members())
+        second = make_deb(tmp / 'two.deb', [
+            ('./usr/', b'', 'dir', None),
+            ('./usr/lib/', b'', 'dir', None),
+            ('./usr/lib/liby.so.1.0', b'liby', 'file', None),
+            ('./usr/lib/liby.so.1', b'', 'symlink', 'liby.so.1.0'),
+        ])
+        packages = [
+            {'name': 'one', 'version': '1.0', 'url': url, 'sha256': sha256_bytes(first.read_bytes()),
+             'sha256_source': 'tests/test_specialist_deps.py:1', 'archive': 'one.deb', 'notes': 'first'},
+            {'name': 'two', 'version': '1.0', 'url': url, 'sha256': sha256_bytes(second.read_bytes()),
+             'sha256_source': 'tests/test_specialist_deps.py:1', 'archive': 'two.deb', 'notes': 'second'},
+        ]
+    manifest = {
+        'version': 1,
+        'resources': [{
+            'name': 'runtime',
+            'version': 'one 1.0 + two 1.0',
+            'kind': 'debs',
+            'url': None,
+            'sha256': None,
+            'sha256_source': None,
+            'archive': None,
+            'extract_dir': extract,
+            'target': target,
+            'packages': packages,
+            'env': {'RUNTIME_BIN': target, 'RUNTIME_PREFIX': extract},
+            'tests': ['test_sample'],
+            'module': None,
+            'notes': 'synthetic multi-deb fixture',
+        }],
+    }
+    path = tmp / 'manifest.json'
+    path.write_text(json.dumps(manifest))
+    return path, packages
 
 
 def synthetic_manifest(tmp, *, sha=None, kind='tar', url='https://example.invalid/a.tgz', env=None):
@@ -114,7 +217,7 @@ class ManifestSchema(unittest.TestCase):
                 self.assertRegex(entry['name'], r'^[a-z0-9][a-z0-9-]*$')
                 self.assertIsInstance(entry['version'], str)
                 self.assertTrue(entry['version'])
-                self.assertIn(entry['kind'], ('tar', 'deb', 'archive', 'manual', 'python'))
+                self.assertIn(entry['kind'], ('tar', 'deb', 'debs', 'archive', 'manual', 'python'))
                 self.assertIsInstance(entry['env'], dict)
                 self.assertIsInstance(entry['tests'], list)
                 self.assertTrue(entry['tests'])
@@ -125,27 +228,55 @@ class ManifestSchema(unittest.TestCase):
                     self.assertIsNotNone(entry['target'])
                 if entry['kind'] in ('tar', 'deb'):
                     self.assertIsNotNone(entry['extract_dir'])
+                if entry['kind'] == 'debs':
+                    self.assertIsNone(entry['url'])
+                    self.assertIsNone(entry['sha256'])
+                    self.assertIsNone(entry['sha256_source'])
+                    self.assertIsNone(entry['archive'])
+                    self.assertIsNotNone(entry['extract_dir'])
+                    self.assertTrue(entry['target'].startswith(entry['extract_dir'] + '/'))
+                    self.assertIsInstance(entry['packages'], list)
+                    self.assertTrue(entry['packages'])
+                    archives = []
+                    for package in entry['packages']:
+                        self.assertEqual(set(package), {'name', 'version', 'url', 'sha256',
+                                                        'sha256_source', 'archive', 'notes'})
+                        self.assertTrue(package['url'].startswith('https://'))
+                        self.assertRegex(package['sha256'], SHA256_RE)
+                        self.assertRegex(package['archive'], r'^[A-Za-z0-9._+~-]+$')
+                        self.assertIsInstance(package['sha256_source'], str)
+                        self.assertTrue(package['sha256_source'])
+                        archives.append(package['archive'])
+                    self.assertEqual(len(archives), len(set(archives)))
                 if entry['kind'] in ('manual', 'python'):
                     self.assertIsNone(entry['url'])
                     self.assertIsNone(entry['sha256'])
                     self.assertIsNone(entry['sha256_source'])
 
+    def assert_sourced(self, label, sha, source):
+        self.assertRegex(sha, SHA256_RE)
+        match = re.fullmatch(r'([^:]+):(\d+)', source)
+        self.assertIsNotNone(match, f'{label}: sha256_source 需为 path:line')
+        path = ROOT / match.group(1)
+        self.assertTrue(path.is_file(), f'sha256_source 不存在: {source}')
+        lines = path.read_text(encoding='utf-8').splitlines()
+        line = lines[int(match.group(2)) - 1]
+        self.assertIn(sha, line, f'{label}: {source} 未包含所记录的 SHA256')
+
     def test_known_sha256_entries_are_64_hex_and_sourced_in_repository(self):
         for entry in self.manifest['resources']:
             with self.subTest(name=entry['name']):
+                if entry['kind'] == 'debs':
+                    for package in entry['packages']:
+                        with self.subTest(package=package['name']):
+                            self.assert_sourced(f'{entry["name"]}/{package["name"]}',
+                                                package['sha256'], package['sha256_source'])
+                    continue
                 sha = entry['sha256']
                 if sha is None:
                     self.assertIsNone(entry['sha256_source'])
                     continue
-                self.assertRegex(sha, SHA256_RE)
-                source = entry['sha256_source']
-                match = re.fullmatch(r'([^:]+):(\d+)', source)
-                self.assertIsNotNone(match, f'{entry["name"]}: sha256_source 需为 path:line')
-                path = ROOT / match.group(1)
-                self.assertTrue(path.is_file(), f'sha256_source 不存在: {source}')
-                lines = path.read_text(encoding='utf-8').splitlines()
-                line = lines[int(match.group(2)) - 1]
-                self.assertIn(sha, line, f'{entry["name"]}: {source} 未包含所记录的 SHA256')
+                self.assert_sourced(entry['name'], sha, entry['sha256_source'])
 
     def test_known_hashes_match_product_and_verify_web_constants(self):
         web = load_web_constants()
@@ -175,7 +306,15 @@ class ManifestSchema(unittest.TestCase):
                     'CROWDSEC_TEST_RELEASE', 'GOST_TEST_BINARY',
                     'CROWDBASTION_TEST_NGINX', 'CROWDBASTION_TEST_LUA_PREFIX'):
             self.assertIn(key, env)
-        self.assertIsNone(self.by_name['nginx-lua-runtime']['sha256'])
+        nginx = self.by_name['nginx-lua-runtime']
+        self.assertEqual(nginx['kind'], 'debs')
+        self.assertIsNone(nginx['sha256'])
+        self.assertEqual(len(nginx['packages']), 9)
+        self.assertEqual(nginx['extract_dir'], 'nginx-root')
+        self.assertEqual(nginx['target'], 'nginx-root/usr/sbin/nginx')
+        names = [package['name'] for package in nginx['packages']]
+        self.assertIn('libluajit2-5.1-2', names)
+        self.assertNotIn('libluajit-5.1-2', names)
         self.assertIsNone(self.by_name['pycdlib']['sha256'])
 
 
@@ -340,6 +479,113 @@ class PrepareScript(unittest.TestCase):
         urlopen.assert_not_called()
         self.assertIn('openresty-bouncer', err)
         self.assertIn('nginx-lua-runtime', err)
+
+    def test_debs_verify_only_checks_every_package_and_target(self):
+        manifest, packages = synthetic_debs_manifest(self.root)
+        self.dest.mkdir()
+        for package in packages:
+            (self.dest / package['archive']).write_bytes((self.root / package['archive']).read_bytes())
+        status, _, err = self.run_main('--manifest', str(manifest), '--dest', str(self.dest),
+                                       '--verify-only', '--offline')
+        self.assertEqual(status, 1)
+        self.assertIn('缺少目标', err)
+        self.assertIn('runtime/one', err)
+        self.assertIn('runtime/two', err)
+        target = self.dest / 'nginx-root' / 'usr' / 'sbin' / 'nginx'
+        target.parent.mkdir(parents=True)
+        target.write_bytes(b'#!/bin/sh\n')
+        status, _, err = self.run_main('--manifest', str(manifest), '--dest', str(self.dest),
+                                       '--verify-only', '--offline')
+        self.assertEqual(status, 0, err)
+        self.assertIn('runtime/one', err)
+        self.assertIn('runtime/two', err)
+        self.assertIn('2 个包与目标', err)
+
+        (self.dest / packages[1]['archive']).write_bytes(b'corrupted')
+        status, _, err = self.run_main('--manifest', str(manifest), '--dest', str(self.dest),
+                                       '--verify-only', '--offline')
+        self.assertEqual(status, 1)
+        self.assertIn('mismatch', err)
+        self.assertIn('runtime/two', err)
+        self.assertNotIn('runtime/one', err.split('runtime/two')[1])
+
+    def test_debs_offline_refuses_to_download_missing_package(self):
+        manifest, packages = synthetic_debs_manifest(self.root)
+        with mock.patch.object(self.script.urllib.request, 'urlopen',
+                               side_effect=AssertionError('offline must not download')) as urlopen:
+            status, _, err = self.run_main('--manifest', str(manifest), '--dest', str(self.dest),
+                                           '--offline')
+        self.assertEqual(status, 1)
+        urlopen.assert_not_called()
+        self.assertIn('runtime/one', err)
+        self.assertIn('offline', err)
+
+    @unittest.skipUnless(shutil.which('dpkg-deb'), 'dpkg-deb required')
+    def test_debs_extracts_all_packages_into_one_prefix_and_writes_env(self):
+        manifest, _ = synthetic_debs_manifest(self.root)
+        self.dest.mkdir()
+        for name in ('one.deb', 'two.deb'):
+            (self.dest / name).write_bytes((self.root / name).read_bytes())
+        status, out, err = self.run_main('--manifest', str(manifest), '--dest', str(self.dest),
+                                         '--offline', '--print-env')
+        self.assertEqual(status, 0, err)
+        prefix = self.dest / 'nginx-root'
+        self.assertTrue((prefix / 'usr' / 'sbin' / 'nginx').is_file())
+        self.assertTrue((prefix / 'usr' / 'lib' / 'modules' / 'lua.so').is_file())
+        self.assertTrue((prefix / 'usr' / 'lib' / 'liby.so.1').is_symlink())
+        self.assertEqual(os.readlink(prefix / 'usr' / 'lib' / 'liby.so.1'), 'liby.so.1.0')
+        self.assertEqual(os.readlink(prefix / 'usr' / 'lib' / 'libx.so.1'), 'libx.so.1.0')
+        expected = f'export RUNTIME_BIN={self.dest.resolve() / "nginx-root/usr/sbin/nginx"}'
+        self.assertIn(expected, out)
+        self.assertIn('export RUNTIME_PREFIX=', out)
+        self.assertIn('RUNTIME_BIN=', (self.dest / 'env.sh').read_text())
+        self.assertEqual([p for p in self.dest.iterdir() if p.name.startswith('.nginx-root.')], [])
+
+    @unittest.skipUnless(shutil.which('dpkg-deb'), 'dpkg-deb required')
+    def test_debs_rejects_traversal_absolute_and_escaping_links(self):
+        cases = {
+            'traversal': [('../escape', b'x', 'file', None)],
+            'absolute link': [('./usr/evil', b'', 'symlink', '/etc/passwd')],
+            'escaping link': [('./usr/evil', b'', 'symlink', '../../etc/passwd')],
+            'hardlink': [('./usr/evil', b'', 'hardlink', 'usr/sbin/nginx')],
+        }
+        for label, extra in cases.items():
+            with self.subTest(label=label):
+                root = self.root / label.replace(' ', '-')
+                root.mkdir()
+                archive = make_deb(root / 'bad.deb', deb_members(extra))
+                with self.assertRaises(ValueError):
+                    self.script.inspect_deb(archive)
+                out = root / 'out'
+                with self.assertRaises(ValueError):
+                    self.script.extract_debs([archive], out)
+                self.assertFalse((root / 'escape').exists())
+                self.assertFalse((root / 'etc').exists())
+
+    def test_debs_manifest_validation_rejects_invalid_shapes(self):
+        bad_cases = []
+        base_manifest, packages = synthetic_debs_manifest(self.root)
+        base = json.loads(base_manifest.read_text())
+
+        def mutate(label, change):
+            data = json.loads(json.dumps(base))
+            change(data['resources'][0])
+            path = self.root / f'bad-{label}.json'
+            path.write_text(json.dumps(data))
+            bad_cases.append((label, path))
+
+        mutate('empty-packages', lambda r: r.update(packages=[]))
+        mutate('target-outside-extract', lambda r: r.update(target='other/nginx'))
+        mutate('non-https-url', lambda r: r['packages'][0].update(url='http://example.invalid/a.deb'))
+        mutate('null-sha', lambda r: r['packages'][0].update(sha256=None))
+        mutate('missing-source', lambda r: r['packages'][0].update(sha256_source=''))
+        mutate('duplicate-archive', lambda r: r['packages'][1].update(archive=r['packages'][0]['archive']))
+        mutate('top-level-url', lambda r: r.update(url='https://example.invalid/x'))
+        for label, path in bad_cases:
+            with self.subTest(label=label):
+                status, _, err = self.run_main('--manifest', str(path), '--dest', str(self.dest))
+                self.assertEqual(status, 2)
+                self.assertIn('清单错误', err)
 
     def test_cli_entrypoint_runs_as_script(self):
         manifest, archive, _ = synthetic_manifest(self.root)
