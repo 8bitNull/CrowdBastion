@@ -1,8 +1,30 @@
 #!/usr/bin/env bash
 # Independent opt-in network configuration. Default setup/optimize never calls it.
+network_runtime_entry_valid() {
+    local runtime="$1" target name
+    [[ -L "${runtime}/current" && ! -L "$runtime" ]] || return 1
+    [[ -f "${runtime}/.crowdsec-1key-managed" && ! -L "${runtime}/.crowdsec-1key-managed" ]] || return 1
+    target=$(readlink -- "${runtime}/current") || return 1
+    case "$target" in
+        "${runtime}"/release-*) name="${target#"${runtime}"/}" ;;
+        release-*) name="$target" ;;
+        *) return 1 ;;
+    esac
+    [[ "$name" =~ ^release-[A-Za-z0-9._-]+$ ]] || return 1
+    [[ -d "${runtime}/${name}" && ! -L "${runtime}/${name}" ]] || return 1
+    [[ -f "${runtime}/current/manager.sh" && ! -L "${runtime}/current/manager.sh" ]] || return 1
+    [[ -d "${runtime}/current/lib" && ! -L "${runtime}/current/lib" ]]
+}
+
 network_tool() {
+    local manager="${SCRIPT_DIR}/crowdbastion.sh"
+    if [[ $# -eq 1 && "$1" == status && "${MANAGER_FILE##*/}" == manager.sh &&
+            "$SCRIPT_DIR" == "${MAINTENANCE_RUNTIME}/current" ]] &&
+            network_runtime_entry_valid "$MAINTENANCE_RUNTIME"; then
+        manager="${SCRIPT_DIR}/manager.sh"
+    fi
     PYTHONDONTWRITEBYTECODE=1 python3 "${SCRIPT_DIR}/lib/crowdbastion_network.py" "$@" \
-        --config /var/lib/crowdbastion/network.json --manager "${SCRIPT_DIR}/crowdbastion.sh" \
+        --config /var/lib/crowdbastion/network.json --manager "$manager" \
         --runtime "$MAINTENANCE_RUNTIME" --cron "$CRON_FILE"
 }
 
