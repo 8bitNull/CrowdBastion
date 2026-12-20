@@ -109,9 +109,10 @@ Static checks (run when any *.sh or *.py file is changed, or with --all-static):
   * git diff --check HEAD (staged and unstaged tracked changes; untracked files
     are not covered by git diff).
   * Shell changes: bash -n on crowdbastion.sh and lib/*.sh (plus any other
-    changed *.sh file), then one ShellCheck run over the repository at warning
-    severity:
-      shellcheck -x -e SC2317,SC2329,SC2120,SC2119 -S warning \
+    changed *.sh file), then one ShellCheck run over the repository at the
+    default severity (info and above, excluding style), with project
+    exclusions SC2317, SC2329, SC2120 and SC2119:
+      shellcheck -x -e SC2317,SC2329,SC2120,SC2119 \
           crowdbastion.sh lib/*.sh
     A shellcheck missing from PATH fails this check explicitly.
   * Python changes: py_compile on every changed existing *.py file (including
@@ -518,7 +519,7 @@ run_static() {
             static_failed=1
         else
             local sc_start=$SECONDS
-            if output=$(shellcheck -x -e SC2317,SC2329,SC2120,SC2119 -S warning "${sc_targets[@]}" 2>&1); then
+            if output=$(shellcheck -x -e SC2317,SC2329,SC2120,SC2119 "${sc_targets[@]}" 2>&1); then
                 printf '  shellcheck (%d files): PASS (%ds)\n' "${#sc_targets[@]}" $(( SECONDS - sc_start ))
             else
                 printf '  shellcheck (%d files): FAIL (%ds)\n' "${#sc_targets[@]}" $(( SECONDS - sc_start ))
