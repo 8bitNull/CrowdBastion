@@ -1,4 +1,5 @@
 """Shared workflow fixture; all system effects stay inside a fresh temporary tree."""
+import atexit
 import fnmatch
 import glob
 import json
@@ -6,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import shutil
 import subprocess
 import tempfile
 
@@ -13,6 +15,57 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "install-crowdsec-1panel.sh"
+
+_HOST_SERVICES = ('nginx', 'openresty')
+_PATH_SHADOWS = {}
+_PATH_SHADOW_DIRS = []
+
+
+def _cleanup_path_shadows():
+    for directory in _PATH_SHADOW_DIRS:
+        shutil.rmtree(directory, ignore_errors=True)
+
+
+atexit.register(_cleanup_path_shadows)
+
+
+def _shadow_path_entry(entry):
+    """Mirror one PATH directory without host nginx/openresty entries."""
+    real = os.path.abspath(entry)
+    try:
+        names = tuple(sorted(os.listdir(real)))
+    except OSError:
+        return entry
+    key = (real, names)
+    if key in _PATH_SHADOWS:
+        return _PATH_SHADOWS[key]
+    shadow = tempfile.mkdtemp(prefix='crowdsec-fixture-path-')
+    _PATH_SHADOW_DIRS.append(shadow)
+    for name in names:
+        if name in _HOST_SERVICES:
+            continue
+        try:
+            os.symlink(os.path.join(real, name), os.path.join(shadow, name))
+        except OSError:
+            pass
+    _PATH_SHADOWS[key] = shadow
+    return shadow
+
+
+def _isolated_host_path(path):
+    """Hide host nginx/openresty while keeping all other PATH commands.
+
+    Fixture tests run on hosts that may pre-install nginx (CI runners); hiding
+    the binaries keeps `command -v nginx/openresty` behaving like a clean host.
+    Overrides that prepend their own bin directory still win because the
+    exported PATH adds them in front of this isolated value.
+    """
+    entries = []
+    for entry in path.split(os.pathsep):
+        if entry and any(os.path.lexists(os.path.join(entry, name)) for name in _HOST_SERVICES):
+            entry = _shadow_path_entry(entry)
+        entries.append(entry)
+    return os.pathsep.join(entries)
 
 
 class WorkflowFixtureMixin:
@@ -139,6 +192,8 @@ clear() { :; }
 journalctl() { record journalctl "$@"; }
 '''
         env = {**os.environ, 'TRACE': str(self.trace), 'TERM': 'dumb', 'SSH_CLIENT': '', 'SSH_CONNECTION': ''}
+        if 'PATH' in env:
+            env['PATH'] = _isolated_host_path(env['PATH'])
         cmd = f'source {shlex.quote(str(self.source))}\n' + stub + '\nOS_ID=debian\n' + overrides + '\n' + action
         return subprocess.run(['bash', '-c', cmd], input=user_input, text=True, capture_output=True, env=env, timeout=timeout)
 
