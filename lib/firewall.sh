@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Startup changes use the existing manager transaction and private backups.
-FIREWALL_DROPIN="${FIREWALL_DROPIN:-/etc/systemd/system/crowdsec-firewall-bouncer.service.d/20-crowdbastion-docker-order.conf}"
+FIREWALL_DROPIN="${FIREWALL_DROPIN:-}"
 
 firewall_migration_pending() {
     [[ -d "$FIREWALL_MIGRATION_STATE" && ! -f "$FIREWALL_MIGRATION_STATE/committed" && ! -f "$FIREWALL_MIGRATION_STATE/rolled-back" ]]

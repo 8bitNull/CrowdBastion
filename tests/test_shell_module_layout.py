@@ -102,6 +102,11 @@ class FirewallModuleLayout(unittest.TestCase):
         self.assertEqual(text.count(SOURCE_LINE), 1)
         self.assertLess(text.index('FIREWALL_DROPIN='), text.index(SOURCE_LINE))
 
+    def test_module_has_no_host_fallback_dropin(self):
+        text = FIREWALL.read_text(encoding='utf-8')
+        self.assertIn('firewall_migration_pending', all_definitions(text))
+        self.assertNotIn('/etc/systemd/system/crowdsec-firewall-bouncer.service.d', text)
+
 
 class FirewallOpsModuleLayout(unittest.TestCase):
     def test_module_exists_and_defines_moved_ops(self):
@@ -211,6 +216,11 @@ class HubRulesModuleLayout(unittest.TestCase):
             self.assertEqual(definition_count(text, name), 1)
         self.assertIn('local rotation="$UPDATE_LOGROTATE_FILE"', text)
         self.assertNotIn('/etc/logrotate.d/', text)
+
+    def test_module_has_no_host_fallback_update_log(self):
+        text = HUB_MAINTENANCE.read_text(encoding='utf-8')
+        self.assertIn('hub_event', all_definitions(text))
+        self.assertNotIn('/var/log/crowdsec-1key-update.log', text)
 
     def test_main_sources_module_instead_of_defining_rules_helpers(self):
         text = MAIN.read_text(encoding='utf-8')

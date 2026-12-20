@@ -20,6 +20,7 @@ HUB_LOCK_FILE="/run/lock/crowdsec-1key-hub.lock"
 HUB_LOG_FILE="/var/log/crowdsec-1key-hub.log"
 # shellcheck source=lib/hub_maintenance.sh
 source "${SCRIPT_DIR}/lib/hub_maintenance.sh"
+# lib 函数在调用时才解析 UPDATE_LOG/UPDATE_LOGROTATE_FILE 等常量；常量定义见下方。
 TG_NOTIF_FILE="${CS_DIR}/notifications/crowdsec-1key-telegram.yaml"
 CUSTOM_BOT_SCRIPT="/usr/local/lib/crowdsec-1key-bot/crowdsec_bot.py"
 CUSTOM_BOT_CONFIG="${CS_DIR}/crowdsec-1key-bot.json"
