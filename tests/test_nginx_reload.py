@@ -334,7 +334,9 @@ printf 'PID PPID STAT COMMAND\n42 1 Ss nginx: master process nginx\n100 42 S ngi
 # reaches it (an inherited monitor option would otherwise isolate it).
 set +m
 trap '' TERM
-(sleep 0.8; touch "$TRACE.child-survived") &
+# Sleep well past the assertion window below so a leaked child that keeps
+# the command-substitution pipe open makes ELAPSED_US exceed the threshold.
+(sleep 3; touch "$TRACE.child-survived") &
 wait
 printf 'PID PPID STAT COMMAND\n42 1 Ss nginx: master process nginx\n100 42 S nginx: worker process\n'
 ''')
@@ -354,13 +356,21 @@ status=$?
 finished=$(nginx_monotonic_us) || exit 91
 printf 'ELAPSED_US=%s\\n' "$((finished-started))"
 exit "$status"
-''', overrides=overrides, timeout=2)
-        # Wait beyond the child marker time to verify the whole owned group died.
+''', overrides=overrides, timeout=8)
+        # Wait beyond the old marker time to verify the whole owned group died.
         time.sleep(1)
         self.assertNotEqual(result.returncode, 0, result.stdout+result.stderr)
         match = re.search(r'^ELAPSED_US=(\d+)$', result.stdout, re.M)
         self.assertIsNotNone(match, result.stdout+result.stderr)
-        self.assertLess(int(match[1]), 650_000)
+        # nginx_process_snapshot still enforces the 200ms budget with
+        # timeout --signal=KILL; ELAPSED_US also includes process startup
+        # overhead (timeout, docker stub, awk/sort), which reaches ~0.8s on
+        # slow CI runners. Allow up to 2s for that overhead, but stay well
+        # below the stub child's 3s sleep: if timeout fails to kill the
+        # TERM-ignoring child, it holds the command-substitution pipe open
+        # for ~3s, so ELAPSED_US exceeds this threshold and the marker check
+        # below also catches it.
+        self.assertLess(int(match[1]), 2_000_000, result.stdout+result.stderr)
         self.assertFalse(Path(str(self.trace)+'.child-survived').exists())
 
     def test_hung_process_query_cannot_extend_ten_second_verification(self):
