@@ -264,7 +264,7 @@ class VerifyChangeStatic(VerifyChangeCase):
         self.assertIn('FAIL (lib/example.sh)', result.stdout)
         self.assertIn('shellcheck (2 files): PASS', result.stdout)
         self.assertEqual(self.shellcheck_calls(),
-                         ['-x -e SC2317,SC2329,SC2120,SC2119 -S warning crowdbastion.sh lib/example.sh'])
+                         ['-x -e SC2317,SC2329,SC2120,SC2119 crowdbastion.sh lib/example.sh'])
 
     def test_shellcheck_failure_is_reported_and_missing_shellcheck_fails_explicitly(self):
         (self.repo / 'crowdbastion.sh').write_text('#!/usr/bin/env bash\nmain() { :; }\nmain\n# edit\n',

@@ -43,10 +43,11 @@ jobs:
             sudo apt-get install -y shellcheck
           fi
           # Project exclusions for trap/indirect calls and defaulted optional
-          # arguments. Run at warning severity: current info-only SC2030/SC2031/
-          # SC2015 findings predate this gate and P0-1 must not change shell
-          # behaviour; the 2026-11-01 audit also recorded warning-level checks.
-          shellcheck -x -e SC2317,SC2329,SC2120,SC2119 -S warning crowdbastion.sh lib/*.sh
+          # arguments. Run at the default severity (info and above, style
+          # excluded): the former info-level SC2030/SC2031/SC2015 findings were
+          # cleaned up on 2026-12-19; both local ShellCheck 0.10.0 and the
+          # runner's 0.9.0 report zero findings.
+          shellcheck -x -e SC2317,SC2329,SC2120,SC2119 crowdbastion.sh lib/*.sh
       - name: Whitespace check
         shell: bash
         run: |
