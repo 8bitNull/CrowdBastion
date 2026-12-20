@@ -110,8 +110,8 @@ Static checks (run when any *.sh or *.py file is changed, or with --all-static):
     are not covered by git diff).
   * Shell changes: bash -n on crowdbastion.sh and lib/*.sh (plus any other
     changed *.sh file), then one ShellCheck run over the repository at the
-    default severity (info and above, excluding style), with project
-    exclusions SC2317, SC2329, SC2120 and SC2119:
+    default severity (style and all higher levels, i.e. every finding), with
+    project exclusions SC2317, SC2329, SC2120 and SC2119:
       shellcheck -x -e SC2317,SC2329,SC2120,SC2119 \
           crowdbastion.sh lib/*.sh
     A shellcheck missing from PATH fails this check explicitly.
