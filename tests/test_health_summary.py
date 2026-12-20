@@ -213,6 +213,112 @@ nft() { record nft "$@"; if [[ "$*" == 'list tables' ]]; then echo 'table ip cro
         self.assertEqual(p.stdout.count('下一步：'), 1)
         self.assertNotRegex(self.commands(), r'restart|reload|decisions add|curl')
 
+    def relay_firewall_overrides(self, extra=''):
+        return '''
+check_root() { return 0; }
+check_relay_status() { health_event rules ok; return 0; }
+check_firewall_backend() { health_event renewal ok; return 0; }
+check_system_protection_evidence() { health_expect acquisition; health_event acquisition ok; health_event logs ok; return 0; }
+''' + extra
+
+    def deploy_relay_firewall(self):
+        self.roles('relay')
+        (self.config/'bouncers').mkdir(exist_ok=True)
+        (self.config/'bouncers/crowdsec-firewall-bouncer.yaml').write_text('mode: nftables\n')
+
+    def test_present_firewall_resources_leave_validation_pending(self):
+        self.deploy_relay_firewall()
+        overrides = self.relay_firewall_overrides('''
+nft() { record nft "$@"; if [[ "$*" == 'list tables' ]]; then echo 'table ip crowdsec'; return 0; fi; return 1; }
+''')
+        for command, expected in (('check_web_health_status system', 0), ('main --status', 2), ('main --status-details', 2)):
+            with self.subTest(command=command):
+                p = self.run_shell(command, overrides=overrides)
+                self.assertEqual(p.returncode, expected, p.stdout+p.stderr)
+                if command.startswith('main '):
+                    self.assertIn('运行检查通过，实际拦截待验证', p.stdout)
+                    self.assertNotIn('检查未完成，暂时无法判断', p.stdout)
+                if command.endswith('--status-details'):
+                    self.assertIn('防火墙规则:', p.stdout)
+                    self.assertIn('检测到防火墙资源', p.stdout)
+
+    def test_confirmed_absent_firewall_resources_are_abnormal_not_success(self):
+        self.deploy_relay_firewall()
+        overrides = self.relay_firewall_overrides('nft() { record nft "$@"; return 0; }\n')
+        for command in ('check_web_health_status system', 'main --status', 'main --status-details'):
+            with self.subTest(command=command):
+                p = self.run_shell(command, overrides=overrides)
+                self.assertEqual(p.returncode, 1, p.stdout+p.stderr)
+                if command.startswith('main '):
+                    self.assertNotIn('运行检查通过', p.stdout)
+                    self.assertNotIn('本次未发现需要修复的问题', p.stdout)
+                if command.endswith('--status-details'):
+                    self.assertIn('未发现默认或已配置的 CrowdSec 资源', p.stdout)
+
+    def test_unknown_firewall_status_keeps_unknown_result_and_summary(self):
+        self.deploy_relay_firewall()
+        overrides = self.relay_firewall_overrides('nft() { record nft "$@"; return 1; }\n')
+        for command in ('check_web_health_status system', 'main --status', 'main --status-details'):
+            with self.subTest(command=command):
+                p = self.run_shell(command, overrides=overrides)
+                self.assertEqual(p.returncode, 2, p.stdout+p.stderr)
+                if command.startswith('main '):
+                    self.assertIn('检查未完成，暂时无法判断', p.stdout)
+                    self.assertNotIn('运行检查通过', p.stdout)
+                    self.assertNotIn('本次未发现需要修复的问题', p.stdout)
+                if command.endswith('--status-details'):
+                    self.assertIn('防火墙规则:', p.stdout)
+                    self.assertIn('无法判断防火墙残留', p.stdout)
+        p = self.run_shell('main --status-json', overrides=overrides)
+        self.assertEqual(p.returncode, 2, p.stdout+p.stderr)
+        report = json.loads(p.stdout)
+        self.assertEqual(report['checks']['check'], 'unknown')
+        self.assertEqual(report['summary']['status'], 2)
+        self.assertEqual(report['summary']['verdict'], '检查未完成，暂时无法判断')
+
+    def test_present_firewall_resources_cannot_clear_existing_unknown(self):
+        self.deploy_relay_firewall()
+        overrides = self.relay_firewall_overrides('''
+check_firewall_backend() { health_event renewal unknown; return 2; }
+nft() { record nft "$@"; if [[ "$*" == 'list tables' ]]; then echo 'table ip crowdsec'; return 0; fi; return 1; }
+''')
+        for command in ('main --status', 'main --status-details'):
+            with self.subTest(command=command):
+                p = self.run_shell(command, overrides=overrides)
+                self.assertEqual(p.returncode, 2, p.stdout+p.stderr)
+                self.assertIn('检查未完成，暂时无法判断', p.stdout)
+                self.assertNotIn('运行检查通过', p.stdout)
+
+    def test_unknown_firewall_status_cannot_clear_existing_fault(self):
+        self.deploy_relay_firewall()
+        overrides = self.relay_firewall_overrides('''
+systemctl() {
+ record systemctl "$@"
+ if [[ "$*" == 'is-active crowdsec-firewall-bouncer' ]]; then echo inactive; return 3; fi
+ return 0
+}
+nft() { record nft "$@"; return 1; }
+''')
+        for command in ('main --status', 'main --status-details'):
+            with self.subTest(command=command):
+                p = self.run_shell(command, overrides=overrides)
+                self.assertEqual(p.returncode, 1, p.stdout+p.stderr)
+                self.assertIn('发现问题，需要处理', p.stdout)
+                self.assertIn('防火墙防护服务没有运行', p.stdout)
+                self.assertNotIn('运行检查通过', p.stdout)
+
+    def test_unexpected_firewall_status_failure_cannot_pass(self):
+        self.deploy_relay_firewall()
+        overrides = self.relay_firewall_overrides('firewall_status() { record firewall-status; return 3; }\n')
+        for command in ('check_web_health_status system', 'main --status', 'main --status-details'):
+            with self.subTest(command=command):
+                p = self.run_shell(command, overrides=overrides)
+                self.assertEqual(p.returncode, 1, p.stdout+p.stderr)
+                if command.startswith('main '):
+                    self.assertIn('检查未完成，暂时无法判断', p.stdout)
+                    self.assertNotIn('运行检查通过', p.stdout)
+                    self.assertNotIn('本次未发现需要修复的问题', p.stdout)
+
     def test_service_failure_recommends_logs_and_keeps_raw_output_in_details(self):
         self.roles('relay')
         (self.config/'bouncers').mkdir()
