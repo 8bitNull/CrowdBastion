@@ -328,17 +328,29 @@ printf 'PID PPID STAT COMMAND\n42 1 Ss nginx: master process nginx\n100 42 S ngi
     def test_term_ignoring_query_and_child_are_killed_within_remaining_budget(self):
         bindir = self.base/'bin'; bindir.mkdir()
         docker = bindir/'docker'
-        docker.write_text('''#!/bin/bash
-# Match production's non-interactive shell: disable job control so the
-# background child stays in this process group and timeout's group kill
-# reaches it (an inherited monitor option would otherwise isolate it).
-set +m
-trap '' TERM
-# Sleep well past the assertion window below so a leaked child that keeps
-# the command-substitution pipe open makes ELAPSED_US exceed the threshold.
-(sleep 3; touch "$TRACE.child-survived") &
-wait
-printf 'PID PPID STAT COMMAND\n42 1 Ss nginx: master process nginx\n100 42 S nginx: worker process\n'
+        # Use a Python stub rather than a bash script with `&`: on CI runners
+        # a bash background job was observed to survive timeout's process-group
+        # SIGKILL (ELAPSED_US equal to the whole child sleep), so the stub no
+        # longer relies on bash job-control process-group layout. os.fork()
+        # keeps the child in the parent's process group without any setpgid,
+        # so timeout --signal=KILL reaches both and closes the inherited stdout
+        # pipe; if timeout fails to group-kill them, the child sleeps past the
+        # assertion window, holds the command-substitution pipe open, and
+        # leaves the child-survived marker.
+        docker.write_text('''#!/usr/bin/env python3
+import os, signal, time
+# Ignore TERM like the production query process, so only SIGKILL ends us.
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+trace = os.environ['TRACE']
+pid = os.fork()
+if pid == 0:
+    time.sleep(3)
+    open(trace + '.child-survived', 'w').close()
+    os._exit(0)
+os.waitpid(pid, 0)
+print('PID PPID STAT COMMAND')
+print('42 1 Ss nginx: master process nginx')
+print('100 42 S nginx: worker process')
 ''')
         docker.chmod(0o755)
         # Measure the budget with a pure-bash monotonic clock in this test so
