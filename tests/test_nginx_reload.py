@@ -336,14 +336,21 @@ printf 'PID PPID STAT COMMAND\n42 1 Ss nginx: master process nginx\n100 42 S ngi
 ''')
         docker.chmod(0o755)
         overrides = 'unset -f docker timeout sleep; export PATH='+shlex.quote(str(bindir))+':"$PATH"'
-        started = time.monotonic()
-        result = self.run_shell('deadline=$(nginx_monotonic_us); nginx_process_snapshot docker web "$((deadline+200000))"',
-                                overrides=overrides, timeout=2)
-        elapsed = time.monotonic()-started
+        result = self.run_shell('''
+started=$(nginx_monotonic_us) || exit 90
+deadline=$((started+200000))
+nginx_process_snapshot docker web "$deadline"
+status=$?
+finished=$(nginx_monotonic_us) || exit 91
+printf 'ELAPSED_US=%s\\n' "$((finished-started))"
+exit "$status"
+''', overrides=overrides, timeout=2)
         # Wait beyond the child marker time to verify the whole owned group died.
-        time.sleep(max(0, 1-elapsed))
+        time.sleep(1)
         self.assertNotEqual(result.returncode, 0, result.stdout+result.stderr)
-        self.assertLess(elapsed, 0.65)
+        match = re.search(r'^ELAPSED_US=(\d+)$', result.stdout, re.M)
+        self.assertIsNotNone(match, result.stdout+result.stderr)
+        self.assertLess(int(match[1]), 650_000)
         self.assertFalse(Path(str(self.trace)+'.child-survived').exists())
 
     def test_hung_process_query_cannot_extend_ten_second_verification(self):
