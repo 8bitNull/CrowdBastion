@@ -23,7 +23,8 @@ hub_release() {
 }
 
 hub_event() {
-    local log="${UPDATE_LOG:-${HUB_LOG_FILE:-/var/log/crowdsec-1key-update.log}}"
+    local log="${UPDATE_LOG:-${HUB_LOG_FILE:-}}"
+    [[ -n "$log" ]] || { log_err '未配置更新日志路径，无法记录 Hub 事件。'; return 1; }
     mkdir -p -- "$(dirname "$log")" || return 1
     (umask 077; touch "$log") && chmod 600 "$log" || return 1
     printf '%s action=%s %s\n' "$(date -u +%FT%TZ)" "$HUB_TX_ACTION" "$*" >> "$log"
