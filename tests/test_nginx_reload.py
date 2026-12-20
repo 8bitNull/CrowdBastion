@@ -328,31 +328,37 @@ printf 'PID PPID STAT COMMAND\n42 1 Ss nginx: master process nginx\n100 42 S ngi
     def test_term_ignoring_query_and_child_are_killed_within_remaining_budget(self):
         bindir = self.base/'bin'; bindir.mkdir()
         docker = bindir/'docker'
-        # Use a Python stub rather than a bash script with `&`: on CI runners
-        # a bash background job was observed to survive timeout's process-group
-        # SIGKILL (ELAPSED_US equal to the whole child sleep), so the stub no
-        # longer relies on bash job-control process-group layout. os.fork()
-        # keeps the child in the parent's process group without any setpgid,
-        # so timeout --signal=KILL reaches both and closes the inherited stdout
-        # pipe; if timeout fails to group-kill them, the child sleeps past the
+        # Use a single-process stub that ignores SIGTERM: on CI runners the
+        # process-group SIGKILL from timeout was observed not to reach
+        # grandchild processes (bash `&` and Python os.fork() variants both
+        # slept their full 3s / 0.8s and held the command-substitution pipe
+        # open). GNU timeout sends SIGKILL directly to the monitored process
+        # as well, so this stub must die from that direct signal: if
+        # timeout --signal=KILL does not take effect, the stub sleeps past the
         # assertion window, holds the command-substitution pipe open, and
-        # leaves the child-survived marker.
+        # leaves the marker.
         docker.write_text('''#!/usr/bin/env python3
 import os, signal, time
 # Ignore TERM like the production query process, so only SIGKILL ends us.
 signal.signal(signal.SIGTERM, signal.SIG_IGN)
-trace = os.environ['TRACE']
-pid = os.fork()
-if pid == 0:
-    time.sleep(3)
-    open(trace + '.child-survived', 'w').close()
-    os._exit(0)
-os.waitpid(pid, 0)
+time.sleep(3)
+open(os.environ['TRACE'] + '.child-survived', 'w').close()
 print('PID PPID STAT COMMAND')
 print('42 1 Ss nginx: master process nginx')
 print('100 42 S nginx: worker process')
 ''')
         docker.chmod(0o755)
+        # Record timeout's arguments so the test also proves the remaining
+        # budget and --signal=KILL reach the command. Fall back to PATH
+        # timeout if the host lacks /usr/bin/timeout.
+        timeout_args = None
+        if Path('/usr/bin/timeout').is_file():
+            timeout_args = Path(str(self.trace)+'.timeout-args')
+            timeout_wrapper = bindir/'timeout'
+            timeout_wrapper.write_text('#!/bin/bash\n'
+                'printf "%s\\n" "$*" > "$TRACE.timeout-args"\n'
+                'exec /usr/bin/timeout "$@"\n')
+            timeout_wrapper.chmod(0o755)
         # Measure the budget with a pure-bash monotonic clock in this test so
         # python3 startup cost cannot consume the 200ms window under test.
         overrides = ('export LC_ALL=C\n'
@@ -369,7 +375,7 @@ finished=$(nginx_monotonic_us) || exit 91
 printf 'ELAPSED_US=%s\\n' "$((finished-started))"
 exit "$status"
 ''', overrides=overrides, timeout=8)
-        # Wait beyond the old marker time to verify the whole owned group died.
+        # Wait past the stub's sleep to verify it did not survive the KILL.
         time.sleep(1)
         self.assertNotEqual(result.returncode, 0, result.stdout+result.stderr)
         match = re.search(r'^ELAPSED_US=(\d+)$', result.stdout, re.M)
@@ -378,12 +384,18 @@ exit "$status"
         # timeout --signal=KILL; ELAPSED_US also includes process startup
         # overhead (timeout, docker stub, awk/sort), which reaches ~0.8s on
         # slow CI runners. Allow up to 2s for that overhead, but stay well
-        # below the stub child's 3s sleep: if timeout fails to kill the
-        # TERM-ignoring child, it holds the command-substitution pipe open
+        # below the stub's 3s sleep: if timeout fails to kill the
+        # TERM-ignoring stub, it holds the command-substitution pipe open
         # for ~3s, so ELAPSED_US exceeds this threshold and the marker check
         # below also catches it.
         self.assertLess(int(match[1]), 2_000_000, result.stdout+result.stderr)
         self.assertFalse(Path(str(self.trace)+'.child-survived').exists())
+        if timeout_args is not None:
+            recorded = timeout_args.read_text()
+            self.assertIn('--signal=KILL', recorded)
+            limit = re.search(r'--signal=KILL (\d+\.\d+) ', recorded)
+            self.assertIsNotNone(limit, recorded)
+            self.assertLess(float(limit[1]), 0.25, recorded)
 
     def test_hung_process_query_cannot_extend_ten_second_verification(self):
         bindir = self.base/'bin'; bindir.mkdir()
