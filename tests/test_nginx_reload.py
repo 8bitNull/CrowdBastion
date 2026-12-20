@@ -329,6 +329,10 @@ printf 'PID PPID STAT COMMAND\n42 1 Ss nginx: master process nginx\n100 42 S ngi
         bindir = self.base/'bin'; bindir.mkdir()
         docker = bindir/'docker'
         docker.write_text('''#!/bin/bash
+# Match production's non-interactive shell: disable job control so the
+# background child stays in this process group and timeout's group kill
+# reaches it (an inherited monitor option would otherwise isolate it).
+set +m
 trap '' TERM
 (sleep 0.8; touch "$TRACE.child-survived") &
 wait
