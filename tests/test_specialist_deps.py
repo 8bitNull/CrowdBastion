@@ -90,6 +90,19 @@ def make_deb(path, members):
                 info.type = tarfile.LNKTYPE
                 info.linkname = link
                 tar.addfile(info)
+            elif kind == 'fifo':
+                info.type = tarfile.FIFOTYPE
+                tar.addfile(info)
+            elif kind == 'chardev':
+                info.type = tarfile.CHRTYPE
+                info.devmajor = 1
+                info.devminor = 3
+                tar.addfile(info)
+            elif kind == 'blockdev':
+                info.type = tarfile.BLKTYPE
+                info.devmajor = 8
+                info.devminor = 0
+                tar.addfile(info)
             else:
                 info.mode = 0o755
                 info.size = len(payload)
@@ -494,6 +507,13 @@ class PrepareScript(unittest.TestCase):
         target = self.dest / 'nginx-root' / 'usr' / 'sbin' / 'nginx'
         target.parent.mkdir(parents=True)
         target.write_bytes(b'#!/bin/sh\n')
+        target.chmod(0o644)
+        status, _, err = self.run_main('--manifest', str(manifest), '--dest', str(self.dest),
+                                       '--verify-only', '--offline')
+        self.assertEqual(status, 1)
+        self.assertIn('缺少目标', err)
+        self.assertIn('常规可执行文件', err)
+        target.chmod(0o755)
         status, _, err = self.run_main('--manifest', str(manifest), '--dest', str(self.dest),
                                        '--verify-only', '--offline')
         self.assertEqual(status, 0, err)
@@ -561,6 +581,199 @@ class PrepareScript(unittest.TestCase):
                     self.script.extract_debs([archive], out)
                 self.assertFalse((root / 'escape').exists())
                 self.assertFalse((root / 'etc').exists())
+
+    @unittest.skipUnless(shutil.which('dpkg-deb'), 'dpkg-deb required')
+    def test_debs_rejects_raw_dotdot_components_even_with_symlinked_dir(self):
+        cases = {
+            'raw-dotdot': [('./usr/a/../../evil', b'x', 'file', None)],
+            'dotdot-middle': [('./usr/lib/../../../evil', b'x', 'file', None)],
+            'dotdot-dir': [('./usr/../evil/', b'', 'dir', None)],
+            'symlink-dir-plus-dotdot': [
+                ('./usr/a', b'', 'symlink', '.'),
+                ('./usr/a/../../evil', b'x', 'file', None),
+            ],
+        }
+        for label, extra in cases.items():
+            with self.subTest(label=label):
+                root = self.root / label
+                root.mkdir()
+                archive = make_deb(root / 'bad.deb', deb_members(extra))
+                with self.assertRaisesRegex(ValueError, r'\.\.|路径'):
+                    self.script.inspect_deb(archive)
+                out = root / 'out'
+                with self.assertRaises(ValueError):
+                    self.script.extract_debs([archive], out)
+                self.assertFalse((root / 'evil').exists())
+                self.assertFalse(out.exists())
+
+    @unittest.skipUnless(shutil.which('dpkg-deb'), 'dpkg-deb required')
+    def test_debs_rejects_special_member_types(self):
+        for kind in ('fifo', 'chardev', 'blockdev'):
+            with self.subTest(kind=kind):
+                root = self.root / kind
+                root.mkdir()
+                archive = make_deb(root / 'bad.deb', deb_members([('./usr/devnode', b'', kind, None)]))
+                with self.assertRaisesRegex(ValueError, '不支持的成员类型'):
+                    self.script.inspect_deb(archive)
+
+    @unittest.skipUnless(shutil.which('dpkg-deb'), 'dpkg-deb required')
+    def test_debs_accepts_prefix_internal_relative_symlinks(self):
+        members = deb_members([
+            ('./usr/lib/libluajit-5.1.so.2', b'', 'symlink', 'libluajit-5.1.so.2.1.0'),
+            ('./usr/lib/x86_64-linux-gnu/', b'', 'dir', None),
+            ('./usr/lib/x86_64-linux-gnu/lua/', b'', 'dir', None),
+            ('./usr/lib/x86_64-linux-gnu/lua/5.1/', b'', 'dir', None),
+            ('./usr/lib/x86_64-linux-gnu/lua/5.1/cjson.so', b'', 'symlink', '../../libcjson.so.1'),
+        ])
+        archive = make_deb(self.root / 'good.deb', members)
+        self.script.inspect_deb(archive)
+        out = self.root / 'out'
+        self.script.extract_debs([archive], out)
+        self.assertEqual(os.readlink(out / 'usr/lib/libluajit-5.1.so.2'), 'libluajit-5.1.so.2.1.0')
+        self.assertEqual(os.readlink(out / 'usr/lib/x86_64-linux-gnu/lua/5.1/cjson.so'), '../../libcjson.so.1')
+        self.assertEqual([p for p in self.root.iterdir() if p.name.startswith('.out.')], [])
+
+    def test_verify_staging_links_rejects_realpath_escape(self):
+        staging = self.root / 'staging'
+        (staging / 'usr').mkdir(parents=True)
+        os.symlink('.', staging / 'usr' / 'a')
+        os.symlink('a/../../outside', staging / 'usr' / 'b')
+        with self.assertRaisesRegex(ValueError, '越出解包目录'):
+            self.script._verify_staging_links(staging)
+        (staging / 'usr' / 'b').unlink()
+        os.symlink('a', staging / 'usr' / 'ok')
+        self.script._verify_staging_links(staging)
+
+    @unittest.skipUnless(shutil.which('dpkg-deb'), 'dpkg-deb required')
+    def test_extract_debs_cleans_staging_when_unpack_fails_midway(self):
+        manifest, _ = synthetic_debs_manifest(self.root)
+        out_parent = self.root / 'unpack'
+        out_parent.mkdir()
+        real_run = subprocess.run
+        calls = []
+
+        def failing_run(cmd, *args, **kwargs):
+            calls.append(cmd)
+            if len(calls) == 2:
+                return subprocess.CompletedProcess(cmd, 1, '', 'simulated dpkg failure')
+            return real_run(cmd, *args, **kwargs)
+
+        with mock.patch.object(self.script.subprocess, 'run', side_effect=failing_run):
+            with self.assertRaisesRegex(RuntimeError, 'dpkg-deb -x 失败'):
+                self.script.extract_debs([self.root / 'one.deb', self.root / 'two.deb'],
+                                         out_parent / 'nginx-root')
+        self.assertEqual(len(calls), 2)
+        self.assertFalse((out_parent / 'nginx-root').exists())
+        self.assertEqual([p for p in out_parent.iterdir() if p.name.startswith('.nginx-root.')], [])
+
+    def test_manifest_rejects_dot_archive_names(self):
+        for kind in ('tar', 'archive'):
+            for bad_name in ('.', '..'):
+                with self.subTest(kind=kind, archive=bad_name):
+                    path, _, _ = synthetic_manifest(self.root, kind=kind)
+                    data = json.loads(path.read_text())
+                    data['resources'][0]['archive'] = bad_name
+                    if kind == 'archive':
+                        data['resources'][0]['target'] = bad_name
+                    path.write_text(json.dumps(data))
+                    status, _, err = self.run_main('--manifest', str(path), '--dest', str(self.dest))
+                    self.assertEqual(status, 2)
+                    self.assertIn('清单错误', err)
+        base_manifest, _ = synthetic_debs_manifest(self.root)
+        base = json.loads(base_manifest.read_text())
+        for bad_name in ('.', '..'):
+            with self.subTest(kind='debs', archive=bad_name):
+                data = json.loads(json.dumps(base))
+                data['resources'][0]['packages'][0]['archive'] = bad_name
+                path = self.root / f'bad-debs-archive-{bad_name.replace(".", "dot")}.json'
+                path.write_text(json.dumps(data))
+                status, _, err = self.run_main('--manifest', str(path), '--dest', str(self.dest))
+                self.assertEqual(status, 2)
+                self.assertIn('清单错误', err)
+
+    @unittest.skipUnless(shutil.which('dpkg-deb'), 'dpkg-deb required')
+    def test_debs_verify_only_rejects_non_executable_and_directory_target(self):
+        manifest, packages = synthetic_debs_manifest(self.root)
+        self.dest.mkdir()
+        for package in packages:
+            (self.dest / package['archive']).write_bytes((self.root / package['archive']).read_bytes())
+        target = self.dest / 'nginx-root' / 'usr' / 'sbin' / 'nginx'
+        target.parent.mkdir(parents=True)
+        target.mkdir()
+        status, _, err = self.run_main('--manifest', str(manifest), '--dest', str(self.dest),
+                                       '--verify-only', '--offline')
+        self.assertEqual(status, 1)
+        self.assertIn('缺少目标', err)
+        target.rmdir()
+        target.write_bytes(b'#!/bin/sh\n')
+        target.chmod(0o644)
+        status, _, err = self.run_main('--manifest', str(manifest), '--dest', str(self.dest),
+                                       '--verify-only', '--offline')
+        self.assertEqual(status, 1)
+        self.assertIn('缺少目标', err)
+        target.chmod(0o755)
+        status, _, err = self.run_main('--manifest', str(manifest), '--dest', str(self.dest),
+                                       '--verify-only', '--offline')
+        self.assertEqual(status, 0, err)
+
+    @unittest.skipUnless(shutil.which('dpkg-deb'), 'dpkg-deb required')
+    def test_debs_missing_key_files_triggers_reextract_and_fails_verify_only(self):
+        root = self.root / 'keyfiles'
+        root.mkdir()
+        modules = [
+            ('./usr/', b'', 'dir', None),
+            ('./usr/sbin/', b'', 'dir', None),
+            ('./usr/sbin/nginx', b'#!/bin/sh\nexit 0\n', 'file', None),
+            ('./usr/lib/', b'', 'dir', None),
+            ('./usr/lib/nginx/', b'', 'dir', None),
+            ('./usr/lib/nginx/modules/', b'', 'dir', None),
+            ('./usr/lib/nginx/modules/ngx_http_lua_module.so', b'lua', 'file', None),
+            ('./usr/lib/nginx/modules/ndk_http_module.so', b'ndk', 'file', None),
+        ]
+        archive = make_deb(root / 'nginx.deb', modules)
+        package = {'name': 'nginx', 'version': '1.0', 'url': 'https://example.invalid/nginx.deb',
+                   'sha256': sha256_bytes(archive.read_bytes()),
+                   'sha256_source': 'tests/test_specialist_deps.py:1', 'archive': 'nginx.deb',
+                   'notes': 'key-file fixture'}
+        manifest = {
+            'version': 1,
+            'resources': [{
+                'name': 'nginx-lua-runtime',
+                'version': 'nginx 1.0',
+                'kind': 'debs',
+                'url': None, 'sha256': None, 'sha256_source': None, 'archive': None,
+                'extract_dir': 'nginx-root',
+                'target': 'nginx-root/usr/sbin/nginx',
+                'packages': [package],
+                'env': {'CROWDBASTION_TEST_NGINX': 'nginx-root/usr/sbin/nginx'},
+                'tests': ['test_sample'], 'module': None, 'notes': 'key-file fixture',
+            }],
+        }
+        manifest_path = root / 'manifest.json'
+        manifest_path.write_text(json.dumps(manifest))
+        dest = root / 'deps'
+        dest.mkdir()
+        (dest / 'nginx.deb').write_bytes(archive.read_bytes())
+        target = dest / 'nginx-root' / 'usr' / 'sbin' / 'nginx'
+        target.parent.mkdir(parents=True)
+        target.write_bytes(b'#!/bin/sh\n')
+        target.chmod(0o755)
+        status, _, err = self.run_main('--manifest', str(manifest_path), '--dest', str(dest),
+                                       '--verify-only', '--offline')
+        self.assertEqual(status, 1)
+        self.assertIn('缺少关键文件', err)
+        self.assertIn('ngx_http_lua_module.so', err)
+        self.assertIn('ndk_http_module.so', err)
+        status, _, err = self.run_main('--manifest', str(manifest_path), '--dest', str(dest),
+                                       '--offline')
+        self.assertEqual(status, 0, err)
+        self.assertTrue((dest / 'nginx-root' / 'usr' / 'lib' / 'nginx' / 'modules' /
+                         'ngx_http_lua_module.so').is_file())
+        self.assertTrue((dest / 'nginx-root' / 'usr' / 'lib' / 'nginx' / 'modules' /
+                         'ndk_http_module.so').is_file())
+        status, _, err = self.run_main('--manifest', str(manifest_path), '--dest', str(dest),
+                                       '--verify-only', '--offline')
+        self.assertEqual(status, 0, err)
 
     def test_debs_manifest_validation_rejects_invalid_shapes(self):
         bad_cases = []

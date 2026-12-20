@@ -4,7 +4,7 @@
 
 ## 固定包清单
 
-9 个 Debian 12 (bookworm) amd64 包由脚本逐个校验 SHA256，再统一用 `dpkg-deb -x` 解包到 `tests/.deps/nginx-root`（不安装系统服务）。版本、固定 URL 与 SHA256 如下；SHA256 已与 snapshot.debian.org 文件信息及 Debian 官方 `Packages` 索引核对：
+9 个 Debian 12 (bookworm) amd64 包由脚本按顺序逐个校验 SHA256 并在首个失败处报告，全部校验通过后再统一用 `dpkg-deb -x` 解包到 `tests/.deps/nginx-root`（不安装系统服务）。版本、固定 URL 与 SHA256 如下；SHA256 已与 snapshot.debian.org 文件信息及 Debian 官方 `Packages` 索引核对：
 
 | 包 | 版本 | 固定 URL | SHA256 | 摘要来源 |
 | --- | --- | --- | --- | --- |
@@ -23,12 +23,13 @@
 - 必须使用 `libluajit2-5.1-2` / `libluajit2-5.1-common`（不是 `libluajit-5.1-2`）；后者缺少 `lua_setexdata` 符号，nginx Lua 模块 `dlopen` 失败。
 - 本次未采用备选 `nginx 1.22.1-9+deb12u12`（`https://security.debian.org/debian-security/pool/updates/main/n/nginx/nginx_1.22.1-9+deb12u12_amd64.deb`，sha256 `1a1014cd0dcc0b46b5c9369713d5781493d7effc9b4c25c78ac6369cb4bb71b2`）；固定 URL 与 SHA256 均指向 `deb12u10` 快照，与 `tests/specialist-deps.json` 的版本字符串一致。
 - `libnginx-mod-http-lua` 的 `0.10.23-1+deb12u1` 包在 snapshot 的 `20251222T025334Z` 索引中尚未登记（索引仍列 `1:0.10.23-1`，摘要不同），但 snapshot 文件信息显示该二进制已于 `20251222T025334Z` 入库，且 Debian 官方 `bookworm` main `Packages` 索引给出完全一致的 SHA256 `c6060e48e01172b6a04fc9b13271cb056bc8377199292d6b03f2207f15b0c598` 与版本 `1:0.10.23-1+deb12u1`。
+  2026-12-20 复审已实际请求固定 URL `https://snapshot.debian.org/archive/debian/20251222T025334Z/pool/main/libn/libnginx-mod-http-lua/libnginx-mod-http-lua_0.10.23-1+deb12u1_amd64.deb`（跟随 302 到 `https://snapshot.debian.org/file/fbe98bc7e4eca68c25d71e645c198989673f848f/libnginx-mod-http-lua_0.10.23-1+deb12u1_amd64.deb`），HTTP 200，156896 字节，下载文件 SHA256 实测为 `c6060e48e01172b6a04fc9b13271cb056bc8377199292d6b03f2207f15b0c598`，与清单一致（非仅由索引推断）。
 - 其余 8 个包的版本与 SHA256 均与对应 snapshot 快照时刻的 `Packages` 索引及 snapshot 文件信息一致。
 
 ## 资源准备与隔离
 
-- `tests/prepare_specialist_deps.py` 新增 `kind: "debs"`：`packages[]` 每项包含 `name`、`version`、`url`、`sha256`、`sha256_source`、`archive`、`notes`；顶层仅保留 `extract_dir`、`target`、`env`、`tests` 与汇总 `version`。下载仍仅 HTTPS、先写临时文件、校验 SHA256 后才落盘；`--verify-only`/`--offline` 校验全部 9 个包摘要与目标 `nginx-root/usr/sbin/nginx`；`--print-env` 输出 `CROWDBASTION_TEST_NGINX` 与 `CROWDBASTION_TEST_LUA_PREFIX`。
-- 解包前用 `dpkg-deb --fsys-tarfile` 逐个检查成员：拒绝绝对路径、路径穿越、硬链接、设备/管道等特殊类型，以及指向绝对路径或越出 `extract_dir` 的符号链接；仅保留前缀内解析的相对符号链接（如 `libluajit-5.1.so.2`、`lua/5.1/cjson.so`、`libpcre.so.3`），因为运行时库依赖这些 soname 链接。全部包在一个临时目录解包完成后原子替换 `nginx-root`，不执行安装脚本、不写入系统目录。
+- `tests/prepare_specialist_deps.py` 新增 `kind: "debs"`：`packages[]` 每项包含 `name`、`version`、`url`、`sha256`、`sha256_source`、`archive`、`notes`；顶层仅保留 `extract_dir`、`target`、`env`、`tests` 与汇总 `version`。下载仍仅 HTTPS、先写临时文件、校验 SHA256 后才落盘；`--verify-only`/`--offline` 按顺序校验 9 个包的摘要并在首个缺失/不匹配处报告（不继续校验后续包），同时要求目标 `nginx-root/usr/sbin/nginx` 是常规可执行文件且 `nginx-root/usr/lib/nginx/modules/ngx_http_lua_module.so`、`ndk_http_module.so` 存在；`--print-env` 输出 `CROWDBASTION_TEST_NGINX` 与 `CROWDBASTION_TEST_LUA_PREFIX`。
+- 解包前用 `dpkg-deb --fsys-tarfile` 逐个检查成员：拒绝绝对路径、含任何原始 `..` 分量的路径（不再只依赖 `normpath` 归一化）、硬链接、设备/管道等特殊类型，以及指向绝对路径或越出 `extract_dir` 的符号链接；仅保留前缀内解析的相对符号链接（如 `libluajit-5.1.so.2`、`lua/5.1/cjson.so`、`libpcre.so.3`），因为运行时库依赖这些 soname 链接。全部包解包成功后再用 `os.walk(..., followlinks=False)` 对所有符号链接做 `os.path.realpath` 二次核验，必须仍位于 staging 目录内，否则删除 staging 并报错；随后替换目标目录：先删除旧 `nginx-root` 再 `os.replace(staging, extract_dir)`，不是原子切换，存在极短的目标目录缺失窗口。不执行安装脚本、不写入系统目录。
 
 ## 验证记录
 
@@ -48,3 +49,13 @@
 - 本容器以非 root 用户运行，`test_telegram` 与 `test_notify_integration` 中依赖 CrowdSec 官方 notification-http 插件 fork/exec 的 20 项因环境限制失败（`fork/exec …/plugins/notification-http: operation not permitted`），不是资源缺失或代码缺陷；未放宽任何测试断言或跳过条件，相关 root 路径由 CI `full` job（root）验证。
 - 本次未在 CI 实际触发 GitHub Actions 运行，也未执行 `full` 整仓套件；`tools/accept-merge.sh` 的 quick/core 验收覆盖了仓库常规门禁。
 - `tests/README.md` 中 ShellCheck 严重级描述一并更正为“默认严重级（style 及更高全部级别）”；命令本身未变。
+
+## 复审修复记录（2026-12-20）
+
+针对上述提交合入后的独立只读复审，在同一组文件内完成以下修复，未改产品代码、未改写历史审计报告正文：
+
+- 成员路径检查改为直接拒绝任何原始成员路径含 `..` 分量的成员（按 `/` 拆分判断），并保留前缀内相对符号链接规则；`extract_debs` 解包完成后用 `os.walk(staging, followlinks=False)` 与 `os.path.realpath`/`os.path.commonpath` 二次核验所有符号链接，越界则清理 staging 并报错。`libnginx-mod-http-lua` 固定 URL 实测下载与摘要证据见上文说明。
+- `--verify-only` 与普通准备路径改为检查目标为常规可执行文件（`is_file()` 且 `os.access(..., os.X_OK)`），并对 `nginx-lua-runtime` 额外核对 `usr/lib/nginx/modules/ngx_http_lua_module.so` 与 `ndk_http_module.so` 存在；目标或关键文件缺失时重新解包（`--verify-only` 报告缺失）。
+- 清单校验显式拒绝 `.` 与 `..` 作为 archive 名（`tar`/`deb`/`archive` 顶层与 `debs` 的 `packages[]`），返回退出码 2。
+- `tests/test_specialist_deps.py` 补充负向/正向回归：原始 `..` 分量与 `./usr/a -> .` 组合、FIFO/字符/块设备成员、前缀内相对 soname 符号链接、staging 符号链接 `realpath` 越界、`extract_debs` 中途失败后的 staging 清理、`.`/`..` archive 清单拒绝、非文件/不可执行目标与关键文件缺失触发重解包。
+- 验证（隔离 worktree 非 root 容器，Python 3.11.18，dpkg-deb 1.21.23）：`python3 tests/run_tests.py --module test_specialist_deps` 30 项全部通过；`python3 -m py_compile tests/prepare_specialist_deps.py tests/test_specialist_deps.py`、`python3 tools/check-doc-links.py`、`python3 tools/check-audit-index.py` 均退出 0。
