@@ -268,7 +268,15 @@ check_web_health_status() {
         check_firewall_runtime || runtime_status=$?
         if [[ "$runtime_status" == 1 ]]; then result=1
         elif [[ "$runtime_status" == 2 && "$result" == 0 ]]; then result=2; fi
-        firewall_status || result=1
+        local firewall_residual=0
+        firewall_status || firewall_residual=$?
+        case "$firewall_residual" in
+            0) ;;
+            2)
+                health_event check unknown
+                [[ "$result" == 0 ]] && result=2 ;;
+            *) result=1 ;;
+        esac
     fi
     if [[ "${1:-web}" == web ]]; then
         check_appsec_status optional || result=1
