@@ -13,9 +13,9 @@ python3 -m venv .venv
 
 `.github/workflows/ci.yml` 在 push 到 `main` 或 pull_request 时运行三个 job，同分支旧运行会被并发组取消：
 
-- `static`：`bash -n crowdbastion.sh lib/*.sh`；`python3 -m py_compile lib/*.py tests/*.py tools/check-doc-links.py`；ShellCheck（沿用 `-x -e SC2317,SC2329,SC2120,SC2119`，以默认严重级（info 及以上，不含 style）运行；原 info 级 SC2030/SC2031/SC2015 已于 2026-12-19 清理）；`git diff --check`；`python3 tools/check-doc-links.py` 检查 `readme.md`、`SECURITY.md`、`docs/**/*.md` 的相对链接。脚本只读，目标是已发布文档；`tmp/`、`private-audit/`、`superpowers/`、`local-files.json` 等仅本地保留的路径按 `docs/repository-layout.md` 忽略，规则见脚本 docstring，回归为 `tests/test_doc_links.py`（已加入 quick 分层）。
+- `static`：`bash -n crowdbastion.sh lib/*.sh`；`python3 -m py_compile lib/*.py tests/*.py tools/check-doc-links.py`；ShellCheck（沿用 `-x -e SC2317,SC2329,SC2120,SC2119`，以默认严重级（style 及更高全部级别，即报告所有发现）运行；原 info 级 SC2030/SC2031/SC2015 已于 2026-12-19 清理）；`git diff --check`；`python3 tools/check-doc-links.py` 检查 `readme.md`、`SECURITY.md`、`docs/**/*.md` 的相对链接。脚本只读，目标是已发布文档；`tmp/`、`private-audit/`、`superpowers/`、`local-files.json` 等仅本地保留的路径按 `docs/repository-layout.md` 忽略，规则见脚本 docstring，回归为 `tests/test_doc_links.py`（已加入 quick 分层）。
 - `quick`：安装 `tests/requirements.txt`，以 `sudo env "PATH=$PATH" python3 tests/run_tests.py --tier quick --timings /tmp/quick-timings.json` 运行并上传耗时 JSON。GitHub 托管 runner 以普通用户 `runner` 登录，而 CLI 的 root 校验、锁/权限用例和 chown 夹具需要 root；runner 有免密 sudo，`env "PATH=$PATH"` 保留带 PyYAML 的 setup-python 解释器。`core` 分层面向快速本地回归（不依赖 root，可在 PR 前手动运行，不替代 `quick` 门禁）。
-- `full`：仅在 `workflow_dispatch` 或每日定时（nightly，`30 19 * * *` UTC / 北京时间 03:30）运行 `--tier full --require-no-skips`（同样使用 sudo+env PATH）。完整回归含依赖固定版本官方资源的模块（`CROWDSEC_TEST_RELEASE`、`CROWDBASTION_TEST_NGINX/LUA_PREFIX`、`GOST_TEST_BINARY` 及官方 Web 归档），资源未随仓库分发时会 skip 并被严格模式拒绝，因此该 job 目前设为 `continue-on-error` 仅作观察，待固定资源可复现后再作为发布门禁。
+- `full`：仅在 `workflow_dispatch` 或每日定时（nightly，`30 19 * * *` UTC / 北京时间 03:30）运行 `--tier full --require-no-skips`（同样使用 sudo+env PATH）。运行前执行 `python3 tests/prepare_specialist_deps.py --dest tests/.deps` 准备清单固定的全部专项资源（CrowdSec v1.8.1 发布包、gost、官方 Web 归档、OpenResty 包与 Lua Nginx 运行时的 9 个 Debian 包），测试命令在 `sudo env "PATH=$PATH" ... bash -c 'source tests/.deps/env.sh && exec python3 tests/run_tests.py --tier full --require-no-skips'` 中加载 `tests/.deps/env.sh` 后运行；资源版本、URL 与 SHA256 均由 `tests/specialist-deps.json` 固定、可复现，缺失或摘要不匹配会使准备步骤失败，不再设置 `continue-on-error`，该 job 是发布门禁。
 
 本机运行与 CI 等价的非 root 回归不需要 sudo；在非 root 环境下 quick/full 中约 40 项依赖 root 或权限语义的用例会失败，这是环境限制，不应通过放宽断言或改产品代码绕过。官方 Web 归档路径可用 `CROWDBASTION_TEST_BOUNCER_ARCHIVE`、`CROWDBASTION_TEST_HTTP_ARCHIVE` 覆盖，默认仍为 `/tmp/crowdsec-official-openresty.tgz` 与 `/tmp/crowdsec-http`。
 
@@ -62,7 +62,7 @@ python3 -m venv .venv
 
 ## 准备固定版本专项资源
 
-专项测试依赖固定版本的官方资源，不随仓库分发。`tests/specialist-deps.json` 记录资源名、版本、上游 URL、可信 SHA256 及其仓库来源、约定放置路径和对应测试环境变量；`tests/prepare_specialist_deps.py` 只依赖 Python 标准库，按清单下载、校验 SHA256、解包/放置并生成环境变量脚本。资源目录默认 `tests/.deps/`（已加入 `.gitignore`），可用 `--dest` 或 `CROWDBASTION_TEST_DEPS_DIR` 覆盖。
+专项测试依赖固定版本的官方资源，不随仓库分发。`tests/specialist-deps.json` 记录资源名、版本、上游 URL、可信 SHA256 及其仓库来源、约定放置路径和对应测试环境变量；`kind: "debs"` 条目用 `packages[]` 列出多个 Debian 包（各自 `name`/`version`/`url`/`sha256`/`sha256_source`/`archive`），统一校验并解包到同一个 `extract_dir`。`tests/prepare_specialist_deps.py` 只依赖 Python 标准库，按清单下载、校验 SHA256、解包/放置并生成环境变量脚本。资源目录默认 `tests/.deps/`（已加入 `.gitignore`），可用 `--dest` 或 `CROWDBASTION_TEST_DEPS_DIR` 覆盖。
 
 ```bash
 # 下载并校验全部有可信 SHA256 的资源，解包到 tests/.deps/ 并写入 tests/.deps/env.sh
@@ -89,10 +89,10 @@ python3 tests/run_tests.py --tier integration --require-no-skips
 | CrowdSec OpenResty Bouncer | v1.2.3 | `lib/crowdsec_web.py:13`（`BOUNCER_SHA`） | `CROWDBASTION_TEST_BOUNCER_ARCHIVE` |
 | lua-resty-http | v0.17.1 | `lib/crowdsec_web.py:14`（`HTTP_SHA`） | `CROWDBASTION_TEST_HTTP_ARCHIVE` |
 | OpenResty 及 openssl111/pcre/zlib 包 | 1.25.3.2-2~bookworm1 等 | `tests/verify_web.py:36-39` | 解包到 `tests/.deps/openresty/`，供 `verify_web.py --cache tests/.deps` 离线缓存或隔离解包 |
-| Lua Nginx 运行时（9 个 Debian 12 包） | Nginx 1.22.1-9+deb12u10、libnginx-mod-http-lua 0.10.23 等 | 仓库无记录，`"sha256": null` | `CROWDBASTION_TEST_NGINX`、`CROWDBASTION_TEST_LUA_PREFIX` |
+| Lua Nginx 运行时（9 个 Debian 12 包） | Nginx 1.22.1-9+deb12u10、libnginx-mod-http-lua 1:0.10.23-1+deb12u1 等 | `docs/audit/2026-12-20-specialist-dependency-completion.md:11-19`（每个包独立记录，`kind: "debs"`） | `CROWDBASTION_TEST_NGINX`、`CROWDBASTION_TEST_LUA_PREFIX` |
 | pycdlib | 1.14.0 | 仓库无记录，`"sha256": null` | 由 `pip install -r tests/requirements-integration.txt` 安装，脚本仅检查能否导入 |
 
-仍需人工确认的资源：`nginx-lua-runtime` 的 9 个 Debian 包摘要只存在于本地审计 `resources.json`，清单标记 `"sha256": null`，脚本拒绝自动下载；需人工核对本机 APT 索引 SHA256 后用 `dpkg-deb -x` 解包到 `tests/.deps/nginx-root`（`nginx` 位于 `usr/sbin/nginx`），确认可信摘要后填入清单的 `sha256` 与 `sha256_source` 才会纳入自动准备。`pycdlib` wheel 摘要同样未入库，不通过本脚本安装。`--verify-only` 只校验有可信 SHA256 的归档及目标文件，对 `sha256` 为 `null` 的条目只报告缺失/存在，不视为摘要通过。`tests/.deps/env.sh` 只导出本次已就绪且带可信 SHA256 的资源（以及已人工放置的 `nginx-lua-runtime`）；未就绪的条目不会写入。上游 URL 以清单为准，`lua-resty-http` 的 codeload URL 与 `lib/native_web_bouncer.sh` 使用的 GitHub 归档地址内容 SHA256 相同。因 `nginx-lua-runtime` 未人工准备时返回非零，新克隆可先 `--only` 逐个准备有可信 SHA256 的资源，或按提示补齐人工资源后再运行整套命令。`docs/audit/2026-11-04-specialist-dependency-validation.md` 引用的本地 `environment.sh` 仍仅存在于原工作区，新克隆不能直接使用。
+仍需人工确认的资源：仅 `pycdlib`；其 wheel 摘要未入库，不通过本脚本安装。`nginx-lua-runtime` 的 9 个包摘要、版本与固定 URL 已记录在 `docs/audit/2026-12-20-specialist-dependency-completion.md` 与清单 `packages[]` 中，脚本逐个校验后统一 `dpkg-deb -x` 解包到 `tests/.deps/nginx-root`（`nginx` 位于 `usr/sbin/nginx`，不安装系统服务）；解包前拒绝路径穿越、绝对或越出前缀的符号链接、硬链接与设备文件，只保留前缀内解析的相对符号链接（如 LuaJIT、cjson、pcre 的 soname 链接）。必须使用 `libluajit2-5.1-2`（提供 `lua_setexdata` 符号），不能用 `libluajit-5.1-2`。`--verify-only` 校验所有有可信 SHA256 的归档（含 `debs` 的每个包）及目标文件，对 `sha256` 为 `null` 的条目只报告缺失/存在，不视为摘要通过。`tests/.deps/env.sh` 只导出本次已就绪且带可信 SHA256 的资源（`debs` 资源校验通过后导出 `CROWDBASTION_TEST_NGINX` 与 `CROWDBASTION_TEST_LUA_PREFIX`）；未就绪的条目不会写入。上游 URL 以清单为准，`lua-resty-http` 的 codeload URL 与 `lib/native_web_bouncer.sh` 使用的 GitHub 归档地址内容 SHA256 相同。`pycdlib` 缺失时整套命令返回非零，新克隆可先 `--only` 准备其余资源并用 `pip install -r tests/requirements-integration.txt` 安装 pycdlib，再运行整套命令。`docs/audit/2026-11-04-specialist-dependency-validation.md` 引用的本地 `environment.sh` 仍仅存在于原工作区，新克隆不能直接使用。
 
 真实内核网络、容器/虚拟机、官方 Bouncer 与 realm/gost 的数据面验收，仍使用已有 `verify_relay_network.py`、`verify_relay_iptables.py`、`verify_remote_bouncer.py`、`verify_vps_matrix.py` 等隔离实验入口，按各脚本 `--help` 和相关文档准备条件。普通 unittest 通过不代表这些实验已执行，也不代表公网 UDP、重启或攻击流量验收通过。实际执行的版本、范围和结果以对应验收报告为准。
 
