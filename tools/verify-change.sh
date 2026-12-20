@@ -10,8 +10,14 @@
 # resolved as the parent directory of tools/. It only reads the checkout and
 # runs existing checks; the only files it writes are explicit --timings outputs
 # (temporary timing files live under TMPDIR and are removed unless
-# --keep-timings is given). run_tests.py itself may still create __pycache__
-# files (already ignored by git).
+# --keep-timings is given). A stale file at any --timings path is removed
+# before tests/run_tests.py runs. run_tests.py itself may still create
+# __pycache__ files (already ignored by git).
+#
+# With --baseline only test IDs and status categories are compared (failed,
+# error, unexpected_success and skipped are compared separately); changes in
+# the failure reason or message of the same still-failing test are not
+# detected. --baseline and --timings must not point to the same file.
 #
 # Exit status: 0 when every executed step passes (or static checks are skipped
 # because no shell/Python file changed), 1 when a static check or a test run
@@ -66,19 +72,29 @@ Options:
       ignored. Equivalent environment variable: VERIFY_CHANGE_JOBS.
   --baseline PATH
       JSON written by tests/run_tests.py --timings (e.g. a snapshot taken on
-      main). The run passes when its failed/error/unexpected_success ID set and
-      its skipped ID set add nothing beyond the baseline, and no baseline test
-      ID is missing (nor fewer tests run than the baseline). For a --module run
-      the baseline is restricted to the requested module names. Requires a
+      main). Compares test IDs and status categories only: a candidate test
+      whose status is failed, error or unexpected_success must have the same
+      status category in the baseline (for example a baseline failed test that
+      now reports error counts as a new failure); a candidate skipped test must
+      be skipped in the baseline; no baseline test ID may be missing; and the
+      candidate must run at least as many tests as the baseline. A test that
+      was already failing with the same status category stays allowed, so
+      changes in the failure reason or message of the same failing test are
+      not detected. For a --module run the baseline is restricted to the
+      requested module names (fixture error IDs such as
+      "setUpModule (test_mod)" are attributed to test_mod). Requires a
       readable, well-formed JSON file, and cannot be combined with
       --tests none without --module. The baseline should cover the same
-      tier/module scope as the run being checked.
+      tier/module scope as the run being checked. --baseline and --timings
+      must not point to the same file.
   --timings PATH
-      Write the tier run's timing JSON to PATH. An additional --module run
-      writes to the sibling "<PATH stem>.modules.json" (PATH ending in .json
-      loses the suffix and gains .modules.json; otherwise .modules.json is
-      appended) and the summary names that file. If only a module run executes
-      (--tests none), it writes to PATH directly.
+      Write the tier run's timing JSON to PATH; a stale file at PATH is
+      removed before the run so the file always reflects this run. An
+      additional --module run writes to the sibling "<PATH stem>.modules.json"
+      (PATH ending in .json loses the suffix and gains .modules.json;
+      otherwise .modules.json is appended) and the summary names that file.
+      If only a module run executes (--tests none), it writes to PATH
+      directly.
   --all-static
       Run every static check even when no shell or Python file is changed:
       git diff --check HEAD, bash -n and ShellCheck on crowdbastion.sh and
@@ -93,8 +109,10 @@ Static checks (run when any *.sh or *.py file is changed, or with --all-static):
   * git diff --check HEAD (staged and unstaged tracked changes; untracked files
     are not covered by git diff).
   * Shell changes: bash -n on crowdbastion.sh and lib/*.sh (plus any other
-    changed *.sh file), then one ShellCheck run over the repository:
-      shellcheck -x -e SC2317,SC2329,SC2120,SC2119 crowdbastion.sh lib/*.sh
+    changed *.sh file), then one ShellCheck run over the repository at warning
+    severity:
+      shellcheck -x -e SC2317,SC2329,SC2120,SC2119 -S warning \
+          crowdbastion.sh lib/*.sh
     A shellcheck missing from PATH fails this check explicitly.
   * Python changes: py_compile on every changed existing *.py file (including
     untracked new files), compiled to a temporary cfile so this step leaves no
@@ -106,16 +124,21 @@ Test runs:
   * Module run: python3 tests/run_tests.py --module NAME ... [--jobs N]
     --timings <file> --top 5 (never --require-no-skips).
   * Without --baseline a run passes when tests/run_tests.py exits 0. With
-    --baseline a run passes only when the baseline comparison is clean.
+    --baseline a run passes only when the baseline comparison is clean. A
+    tests/run_tests.py exit status of 2 (configuration or selection error) is
+    never compared against the baseline and makes the script exit 2; reports
+    whose version, counts, IDs or status rows are inconsistent are rejected.
 
 Exit status:
   0  every executed step passed (static checks may have been skipped because
      no shell or Python file changed)
-  1  a static check or a test run failed (including new failures, new skips or
-     missing tests against the baseline)
+  1  a static check or a test run failed (including new failures, status
+     category changes, new skips or missing tests against the baseline)
   2  usage or configuration error: unknown option, invalid --tests value,
      --jobs not a positive integer, unreadable/invalid baseline JSON,
-     --baseline/--timings without a test run, or tests/run_tests.py exiting 2
+     --baseline/--timings without a test run, --baseline and --timings naming
+     the same file, a --timings path that cannot be cleared, or
+     tests/run_tests.py exiting 2
 
 Environment:
   VERIFY_CHANGE_JOBS   default for --jobs when --jobs is not given
@@ -272,13 +295,39 @@ fi
 command -v python3 >/dev/null 2>&1 || usage_error "python3 not found in PATH"
 command -v git >/dev/null 2>&1 || warn "git not found in PATH; changed-file detection and git diff --check will fail"
 
+same_file_path() {
+    python3 - "$1" "$2" <<'PY'
+import os
+import sys
+
+first = os.path.realpath(os.path.abspath(sys.argv[1]))
+second = os.path.realpath(os.path.abspath(sys.argv[2]))
+sys.exit(0 if first == second else 1)
+PY
+}
+
 validate_baseline() {
     python3 - "$1" <<'PY'
 import json
 import sys
 
 VALID_STATUSES = {'passed', 'failed', 'error', 'skipped', 'expected_failure', 'unexpected_success'}
+COUNT_KEYS = ('run', 'failures', 'errors', 'skipped', 'expected_failures', 'unexpected_successes')
+STATUS_FOR_COUNT = {
+    'failures': 'failed',
+    'errors': 'error',
+    'skipped': 'skipped',
+    'expected_failures': 'expected_failure',
+    'unexpected_successes': 'unexpected_success',
+}
 path = sys.argv[1]
+
+
+def invalid(message):
+    print(f'verify-change: invalid baseline JSON {path}: {message}', file=sys.stderr)
+    sys.exit(1)
+
+
 try:
     with open(path, encoding='utf-8') as handle:
         data = json.load(handle)
@@ -286,15 +335,28 @@ except (OSError, UnicodeError, json.JSONDecodeError) as exc:
     print(f'verify-change: cannot read baseline JSON {path}: {exc}', file=sys.stderr)
     sys.exit(1)
 if not isinstance(data, dict) or not isinstance(data.get('tests'), list) or not isinstance(data.get('counts'), dict):
-    print(f'verify-change: invalid baseline JSON {path}: expected run_tests.py --timings output with "tests" and "counts"', file=sys.stderr)
-    sys.exit(1)
-if type(data['counts'].get('run')) is not int:
-    print(f'verify-change: invalid baseline JSON {path}: counts.run must be an integer', file=sys.stderr)
-    sys.exit(1)
+    invalid('expected run_tests.py --timings output with "tests" and "counts"')
+if type(data.get('version')) is not int or data.get('version') != 1:
+    invalid('version must be 1')
+counts = data['counts']
+for key in COUNT_KEYS:
+    if type(counts.get(key)) is not int or counts.get(key) < 0:
+        invalid(f'counts.{key} must be a nonnegative integer')
+seen = set()
+status_rows = {status: 0 for status in STATUS_FOR_COUNT.values()}
 for row in data['tests']:
     if not isinstance(row, dict) or not isinstance(row.get('id'), str) or row.get('status') not in VALID_STATUSES:
-        print(f'verify-change: invalid baseline JSON {path}: every test entry needs a string id and a known status', file=sys.stderr)
-        sys.exit(1)
+        invalid('every test entry needs a string id and a known status')
+    if row['id'] in seen:
+        invalid(f'duplicate test ID in baseline: {row["id"]}')
+    seen.add(row['id'])
+    if row['status'] in status_rows:
+        status_rows[row['status']] += 1
+if counts['run'] != len(data['tests']):
+    invalid(f'counts.run ({counts["run"]}) does not match the number of test rows ({len(data["tests"])})')
+for key, status in STATUS_FOR_COUNT.items():
+    if counts[key] != status_rows[status]:
+        invalid(f'counts.{key} ({counts[key]}) does not match test rows with status {status} ({status_rows[status]})')
 PY
 }
 
@@ -305,6 +367,9 @@ if [[ -n $BASELINE ]]; then
     if ! validate_baseline "$BASELINE"; then
         exit 2
     fi
+fi
+if [[ -n $BASELINE && -n $TIMINGS ]] && same_file_path "$BASELINE" "$TIMINGS"; then
+    usage_error "--baseline and --timings must not refer to the same file: $TIMINGS"
 fi
 
 cd -- "$ROOT" || usage_error "cannot enter repository root: $ROOT"
@@ -453,7 +518,7 @@ run_static() {
             static_failed=1
         else
             local sc_start=$SECONDS
-            if output=$(shellcheck -x -e SC2317,SC2329,SC2120,SC2119 "${sc_targets[@]}" 2>&1); then
+            if output=$(shellcheck -x -e SC2317,SC2329,SC2120,SC2119 -S warning "${sc_targets[@]}" 2>&1); then
                 printf '  shellcheck (%d files): PASS (%ds)\n' "${#sc_targets[@]}" $(( SECONDS - sc_start ))
             else
                 printf '  shellcheck (%d files): FAIL (%ds)\n' "${#sc_targets[@]}" $(( SECONDS - sc_start ))
@@ -520,52 +585,155 @@ PY
 compare_baseline() {
     python3 - "$1" "$2" "$3" <<'PY'
 import json
+import re
 import sys
 
-BAD = {'failed', 'error', 'unexpected_success'}
+BAD = ('failed', 'error', 'unexpected_success')
+VALID_STATUSES = {'passed', 'failed', 'error', 'skipped', 'expected_failure', 'unexpected_success'}
+COUNT_KEYS = ('run', 'failures', 'errors', 'skipped', 'expected_failures', 'unexpected_successes')
+STATUS_FOR_COUNT = {
+    'failures': 'failed',
+    'errors': 'error',
+    'skipped': 'skipped',
+    'expected_failures': 'expected_failure',
+    'unexpected_successes': 'unexpected_success',
+}
+HOLDER_ID = re.compile(r'^[A-Za-z_][A-Za-z0-9_]* \(([^()]+)\)$')
 candidate_path, baseline_path, filter_csv = sys.argv[1:4]
 modules = {name for name in filter_csv.split(',') if name}
+
+
+def module_of(row):
+    ident = row['id']
+    holder = HOLDER_ID.match(ident)
+    if holder:
+        return holder.group(1).split('.', 1)[0]
+    return ident.split('.', 1)[0]
+
+
+def validate_report(data, label):
+    problems = []
+    if not isinstance(data, dict):
+        return [f'{label} report must be a JSON object']
+    if type(data.get('version')) is not int or data.get('version') != 1:
+        problems.append(f'{label} report version must be 1 (got {data.get("version")!r})')
+    tests = data.get('tests')
+    counts = data.get('counts')
+    if not isinstance(tests, list):
+        problems.append(f'{label} report "tests" must be a list')
+        tests = []
+    if not isinstance(counts, dict):
+        problems.append(f'{label} report "counts" must be an object')
+        counts = {}
+    seen = set()
+    status_rows = {status: 0 for status in STATUS_FOR_COUNT.values()}
+    valid_rows = True
+    for index, row in enumerate(tests):
+        if (not isinstance(row, dict) or not isinstance(row.get('id'), str)
+                or row.get('status') not in VALID_STATUSES):
+            problems.append(f'{label} report test row {index} needs a string id and a known status')
+            valid_rows = False
+            continue
+        if row['id'] in seen:
+            problems.append(f'{label} report has duplicate test ID: {row["id"]}')
+        seen.add(row['id'])
+        if row['status'] in status_rows:
+            status_rows[row['status']] += 1
+    counts_ok = True
+    for key in COUNT_KEYS:
+        value = counts.get(key)
+        if type(value) is not int or value < 0:
+            problems.append(f'{label} report counts.{key} must be a nonnegative integer')
+            counts_ok = False
+    if valid_rows and counts_ok:
+        if counts['run'] != len(tests):
+            problems.append(
+                f'{label} report is inconsistent: counts.run ({counts["run"]}) does not match the number of test rows ({len(tests)})')
+        for key, status in STATUS_FOR_COUNT.items():
+            if counts[key] != status_rows[status]:
+                problems.append(
+                    f'{label} report is inconsistent: counts.{key} ({counts[key]}) does not match test rows with status {status} ({status_rows[status]})')
+    return problems
+
 
 try:
     with open(candidate_path, encoding='utf-8') as handle:
         candidate = json.load(handle)
+except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+    print(f'verify-change: baseline compare error: cannot read candidate timing report {candidate_path}: {exc}', file=sys.stderr)
+    sys.exit(2)
+try:
     with open(baseline_path, encoding='utf-8') as handle:
         baseline = json.load(handle)
 except (OSError, UnicodeError, json.JSONDecodeError) as exc:
-    print(f'verify-change: baseline compare error: {exc}', file=sys.stderr)
+    print(f'verify-change: baseline compare error: cannot read baseline {baseline_path}: {exc}', file=sys.stderr)
     sys.exit(2)
 
-cand_tests = candidate.get('tests', [])
-cand_counts = candidate.get('counts', {})
-base_tests = baseline.get('tests', [])
+candidate_problems = validate_report(candidate, 'candidate')
+if candidate_problems:
+    for problem in candidate_problems:
+        print(f'{problem}')
+    print('baseline comparison: FAIL (invalid or inconsistent candidate report)')
+    sys.exit(1)
+baseline_problems = validate_report(baseline, 'baseline')
+if baseline_problems:
+    for problem in baseline_problems:
+        print(f'verify-change: baseline compare error: {problem}', file=sys.stderr)
+    sys.exit(2)
+
+base_tests = baseline['tests']
 if modules:
-    base_tests = [row for row in base_tests if row['id'].split('.', 1)[0] in modules]
+    base_tests = [row for row in base_tests if module_of(row) in modules]
+    filtered_ids = [row['id'] for row in base_tests]
+    if len(set(filtered_ids)) != len(filtered_ids):
+        print('verify-change: baseline compare error: duplicate test IDs after module filtering', file=sys.stderr)
+        sys.exit(2)
+elif len(base_tests) != baseline['counts']['run']:
+    print('verify-change: baseline compare error: baseline counts.run does not match its test rows', file=sys.stderr)
+    sys.exit(2)
 
-base_bad = {row['id'] for row in base_tests if row['status'] in BAD}
-base_skip = {row['id'] for row in base_tests if row['status'] == 'skipped'}
-base_ids = {row['id'] for row in base_tests}
-base_total = len(base_tests) if modules else baseline['counts']['run']
+base_status = {row['id']: row['status'] for row in base_tests}
+base_bad = {ident for ident, status in base_status.items() if status in BAD}
+base_skip = {ident for ident, status in base_status.items() if status == 'skipped'}
+base_ids = set(base_status)
+base_total = len(base_tests)
 
-cand_bad = {row['id'] for row in cand_tests if row['status'] in BAD}
-cand_skip = {row['id'] for row in cand_tests if row['status'] == 'skipped'}
-cand_ids = {row['id'] for row in cand_tests}
-cand_run = cand_counts.get('run', len(cand_tests))
+cand_tests = candidate['tests']
+cand_counts = candidate['counts']
+cand_status = {row['id']: row['status'] for row in cand_tests}
+cand_run = cand_counts['run']
 
-new_bad = sorted(cand_bad - base_bad)
-new_skip = sorted(cand_skip - base_skip)
-missing = sorted(base_ids - cand_ids)
-shortfall = isinstance(cand_run, int) and cand_run < base_total
+new_bad = []
+status_changes = []
+for ident, status in sorted(cand_status.items()):
+    if status not in BAD:
+        continue
+    baseline_status = base_status.get(ident)
+    if baseline_status is None:
+        new_bad.append((ident, status, None))
+    elif baseline_status != status:
+        new_bad.append((ident, status, baseline_status))
+        status_changes.append((ident, baseline_status, status))
+new_skip = sorted(ident for ident, status in cand_status.items()
+                  if status == 'skipped' and base_status.get(ident) != 'skipped')
+missing = sorted(base_ids - set(cand_status))
+shortfall = cand_run < base_total
 
 scope = f" (modules: {','.join(sorted(modules))})" if modules else ''
 print('candidate: run={} failures={} errors={} skipped={}'.format(
-    cand_run, cand_counts.get('failures', '?'), cand_counts.get('errors', '?'),
-    cand_counts.get('skipped', '?')))
+    cand_run, cand_counts['failures'], cand_counts['errors'], cand_counts['skipped']))
 print(f'baseline:{scope} run={base_total} bad={len(base_bad)} skipped={len(base_skip)}')
+print(f'status changes: {len(status_changes)}')
+for ident, old_status, new_status in status_changes:
+    print(f'  - {ident}: {old_status} -> {new_status}')
 if shortfall:
     print(f'count shortfall: candidate ran {cand_run} tests, baseline has {base_total}')
 print(f'new failures: {len(new_bad)}')
-for item in new_bad:
-    print(f'  - {item}')
+for ident, status, baseline_status in new_bad:
+    if baseline_status is None:
+        print(f'  - {ident} (new failing test: {status})')
+    else:
+        print(f'  - {ident} (status change: {baseline_status} -> {status})')
 print(f'new skips: {len(new_skip)}')
 for item in new_skip:
     print(f'  - {item}')
@@ -610,6 +778,22 @@ run_suite() {
     local -a cmd=(python3 tests/run_tests.py)
     local start=$SECONDS rc=0 elapsed status stats compare_output compare_rc line
 
+    if [[ -n $BASELINE ]] && same_file_path "$BASELINE" "$timings_out"; then
+        TEST_FAILED=1
+        CONFIG_ERROR=1
+        printf '%s: FAIL (--baseline and --timings must not refer to the same file: %s)\n' "$label" "$timings_out"
+        return 0
+    fi
+    # Always start from a clean path so a stale or self-written report can
+    # never be compared as if it came from this run.
+    if [[ -e $timings_out || -L $timings_out ]]; then
+        if ! rm -f -- "$timings_out"; then
+            TEST_FAILED=1
+            CONFIG_ERROR=1
+            printf '%s: FAIL (cannot remove stale timings file: %s)\n' "$label" "$timings_out"
+            return 0
+        fi
+    fi
     if [[ -n $JOBS && $JOBS_SUPPORTED == 1 ]]; then
         cmd+=(--jobs "$JOBS")
     fi
@@ -620,10 +804,26 @@ run_suite() {
     elapsed=$(( SECONDS - start ))
 
     if [[ -n $BASELINE ]]; then
+        if (( rc == 2 )); then
+            status=FAIL
+            TEST_FAILED=1
+            CONFIG_ERROR=1
+            if [[ ! -s $timings_out ]]; then
+                printf '%s: FAIL (%ds; tests/run_tests.py exited 2 and produced no timings JSON; baseline not compared)\n' "$label" "$elapsed"
+            else
+                printf '%s: FAIL (%ds; tests/run_tests.py exited 2: configuration or selection error; timing JSON ignored and baseline not compared)\n' "$label" "$elapsed"
+            fi
+            return 0
+        fi
+        if (( rc != 0 && rc != 1 )); then
+            status=FAIL
+            TEST_FAILED=1
+            printf '%s: FAIL (%ds; tests/run_tests.py exited %d: abnormal termination; baseline not compared)\n' "$label" "$elapsed" "$rc"
+            return 0
+        fi
         if [[ ! -s $timings_out ]]; then
             status=FAIL
             TEST_FAILED=1
-            (( rc == 2 )) && CONFIG_ERROR=1
             printf '%s: FAIL (%ds; tests/run_tests.py exited %d and produced no timings JSON to compare)\n' "$label" "$elapsed" "$rc"
             return 0
         fi

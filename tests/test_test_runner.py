@@ -358,6 +358,121 @@ class Optional(unittest.TestCase):
         self.assertFalse((self.base / 'crash.json').exists())
 
 
+
+import contextlib
+import importlib.util
+import io
+import os
+import types
+from unittest import mock
+
+
+def load_run_tests_module():
+    spec = importlib.util.spec_from_file_location('crowdbastion_run_tests_under_test', ROOT / 'tests' / 'run_tests.py')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class ParallelChildReportValidation(unittest.TestCase):
+    """Parent rejects malformed or mismatched child reports instead of crashing."""
+
+    STUB_CHILD = (
+        'import json, os, sys\n'
+        'path = sys.argv[1]\n'
+        'kind = os.environ["STUB_CHILD_REPORT_KIND"]\n'
+        'tier = os.environ["STUB_CHILD_REPORT_TIER"]\n'
+        'modules = json.loads(os.environ["STUB_CHILD_REPORT_MODULES"])\n'
+        'base = {"version": 1, "tier": tier, "modules": modules, "seconds": 0.01, "accepted": True,\n'
+        '        "require_no_skips": False,\n'
+        '        "counts": {"run": 1, "failures": 0, "errors": 0, "skipped": 0,\n'
+        '                   "expected_failures": 0, "unexpected_successes": 0},\n'
+        '        "tests": [{"id": "test_alpha.Case.test_one", "seconds": 0.001,\n'
+        '                   "status": "passed", "skip_reasons": []}]}\n'
+        'if kind == "missing_counts":\n'
+        '    del base["counts"]\n'
+        'elif kind == "bad_counts":\n'
+        '    base["counts"]["failures"] = "zero"\n'
+        'elif kind == "wrong_version":\n'
+        '    base["version"] = 2\n'
+        'elif kind == "wrong_tier":\n'
+        '    base["tier"] = "quick"\n'
+        'elif kind == "wrong_modules":\n'
+        '    base["modules"] = ["test_beta"]\n'
+        'with open(path, "w", encoding="utf-8") as handle:\n'
+        '    json.dump(base, handle)\n'
+        'sys.exit(0)\n'
+    )
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix='crowdbastion-child-report-')
+        self.addCleanup(self.tmp.cleanup)
+        self.base = Path(self.tmp.name)
+        self.stub = self.base / 'stub_child.py'
+        self.stub.write_text(self.STUB_CHILD, encoding='utf-8')
+        self.run_tests = load_run_tests_module()
+
+    def run_parallel_with_stub(self, kind, tier='core', modules=('test_alpha',)):
+        class FakeCase(unittest.TestCase):
+            def id(self):
+                return 'test_alpha.Case.test_one'
+
+            def runTest(self):
+                pass
+
+        args = types.SimpleNamespace(tier=tier, module=list(modules), jobs=2,
+                                     require_no_skips=False, top=0)
+        env = {'STUB_CHILD_REPORT_KIND': kind, 'STUB_CHILD_REPORT_TIER': tier,
+               'STUB_CHILD_REPORT_MODULES': json.dumps(list(modules))}
+        stderr = io.StringIO()
+        stdout = io.StringIO()
+        with mock.patch.dict(os.environ, env), \
+                mock.patch.object(self.run_tests, 'parallel_worker_argv',
+                                  lambda test_dir, tiers_path, worker_args, module, timings_path:
+                                      [sys.executable, str(self.stub), str(timings_path)]), \
+                contextlib.redirect_stderr(stderr), contextlib.redirect_stdout(stdout):
+            code, report = self.run_tests.run_parallel(
+                unittest.TestSuite([FakeCase()]), self.base, self.base / 'tiers.json', args, 0.0)
+        return code, report, stderr.getvalue()
+
+    def test_child_report_missing_counts_returns_two_with_diagnostic(self):
+        code, report, err = self.run_parallel_with_stub('missing_counts')
+        self.assertEqual(code, 2)
+        self.assertIsNone(report)
+        self.assertIn('parallel test error:', err)
+        self.assertIn('module test_alpha', err)
+        self.assertIn('counts', err)
+
+    def test_child_report_non_integer_count_returns_two(self):
+        code, report, err = self.run_parallel_with_stub('bad_counts')
+        self.assertEqual(code, 2)
+        self.assertIsNone(report)
+        self.assertIn('counts.failures must be an integer', err)
+
+    def test_child_report_version_two_returns_two(self):
+        code, report, err = self.run_parallel_with_stub('wrong_version')
+        self.assertEqual(code, 2)
+        self.assertIsNone(report)
+        self.assertIn('version must be 1', err)
+
+    def test_child_report_wrong_tier_or_modules_returns_two(self):
+        code, report, err = self.run_parallel_with_stub('wrong_tier')
+        self.assertEqual(code, 2)
+        self.assertIsNone(report)
+        self.assertIn('does not match requested tier', err)
+        code, report, err = self.run_parallel_with_stub('wrong_modules')
+        self.assertEqual(code, 2)
+        self.assertIsNone(report)
+        self.assertIn('do not match requested module', err)
+
+    def test_valid_stub_child_report_is_merged(self):
+        code, report, err = self.run_parallel_with_stub('valid')
+        self.assertEqual(code, 0, err)
+        self.assertIsNotNone(report)
+        self.assertEqual(report['counts']['run'], 1)
+        self.assertEqual(report['tests'][0]['id'], 'test_alpha.Case.test_one')
+
+
 import workflow_fixture
 
 
