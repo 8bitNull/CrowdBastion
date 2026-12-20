@@ -188,7 +188,7 @@ class VerifyChangeArguments(VerifyChangeCase):
         bad_json = self.base / 'bad.json'
         bad_json.write_text('{not json', encoding='utf-8')
         bad_shape = self.write_json('shape.json', {'tests': 'nope', 'counts': {}})
-        bad_status = self.write_json('status.json', {'counts': {'run': 1},
+        bad_status = self.write_json('status.json', {'version': 1, 'counts': {'run': 1},
                                                      'tests': [{'id': 'test_a.A.test_x', 'status': 'weird'}]})
         cases = [
             (('--bogus',), 'unknown option'),
@@ -264,7 +264,7 @@ class VerifyChangeStatic(VerifyChangeCase):
         self.assertIn('FAIL (lib/example.sh)', result.stdout)
         self.assertIn('shellcheck (2 files): PASS', result.stdout)
         self.assertEqual(self.shellcheck_calls(),
-                         ['-x -e SC2317,SC2329,SC2120,SC2119 crowdbastion.sh lib/example.sh'])
+                         ['-x -e SC2317,SC2329,SC2120,SC2119 -S warning crowdbastion.sh lib/example.sh'])
 
     def test_shellcheck_failure_is_reported_and_missing_shellcheck_fails_explicitly(self):
         (self.repo / 'crowdbastion.sh').write_text('#!/usr/bin/env bash\nmain() { :; }\nmain\n# edit\n',
@@ -476,6 +476,200 @@ class VerifyChangeRuns(VerifyChangeCase):
                                  env={'STUB_NO_WRITE': '1', 'STUB_EXIT': '2'})
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
         self.assertIn('produced no timings JSON', result.stdout)
+
+    def test_baseline_runner_exit_two_is_never_compared_even_with_written_timings(self):
+        baseline = self.write_json('baseline.json', make_report([('test_a.A.test_ok', 'passed')]))
+        candidate = self.write_json('candidate.json', make_report([('test_a.A.test_ok', 'passed')]))
+        # The runner writes a report that matches the baseline and then exits 2:
+        # that is a selection/configuration error, never a PASS.
+        result = self.run_script('--tests', 'core', '--baseline', str(baseline),
+                                 env={'STUB_CANDIDATE_JSON': str(candidate), 'STUB_EXIT': '2'})
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn('tier core: FAIL', result.stdout)
+        self.assertIn('exited 2', result.stdout)
+        self.assertIn('baseline not compared', result.stdout)
+        self.assertNotIn('baseline comparison: PASS', result.stdout)
+        self.assertIn('tests=FAIL', result.stdout)
+
+        # Abnormal runner status (neither 0, 1 nor 2) is also a failure.
+        result = self.run_script('--tests', 'core', '--baseline', str(baseline),
+                                 env={'STUB_CANDIDATE_JSON': str(candidate), 'STUB_EXIT': '3'})
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('tier core: FAIL', result.stdout)
+        self.assertIn('baseline not compared', result.stdout)
+        self.assertNotIn('baseline comparison: PASS', result.stdout)
+
+        # A stale file at the --timings path is removed before the run, so a
+        # runner that writes nothing cannot be compared against stale data.
+        out = self.base / 'stale.json'
+        out.write_text(json.dumps(make_report([('test_a.A.test_ok', 'passed')])), encoding='utf-8')
+        result = self.run_script('--tests', 'core', '--baseline', str(baseline), '--timings', str(out),
+                                 env={'STUB_NO_WRITE': '1', 'STUB_EXIT': '2'})
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertFalse(out.exists(), 'stale timings file must be removed before the run')
+        self.assertIn('produced no timings JSON', result.stdout)
+        self.assertNotIn('baseline comparison: PASS', result.stdout)
+
+        # Without --baseline the stale file is removed as well and never summarized.
+        out.write_text(json.dumps(make_report([('test_a.A.test_ok', 'passed')])), encoding='utf-8')
+        result = self.run_script('--tests', 'core', '--timings', str(out),
+                                 env={'STUB_NO_WRITE': '1', 'STUB_EXIT': '2'})
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertFalse(out.exists())
+        self.assertNotIn('failures=0', result.stdout)
+
+    def test_baseline_and_timings_same_path_are_rejected_without_deleting_baseline(self):
+        baseline = self.write_json('same.json', make_report([('test_a.A.test_ok', 'passed')]))
+        before = baseline.read_bytes()
+        for args in (
+            ('--tests', 'core', '--baseline', str(baseline), '--timings', str(baseline)),
+            ('--tests', 'none', '--module', 'test_alpha', '--baseline', str(baseline),
+             '--timings', str(baseline)),
+            ('--tests', 'core', '--baseline', 'same.json', '--timings', './same.json'),
+        ):
+            with self.subTest(args=args):
+                result = self.run_script(*args, cwd=self.base)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn('same file', result.stderr)
+                self.assertEqual(baseline.read_bytes(), before)
+                self.assertEqual(self.runner_calls(), [])
+
+    def test_baseline_rejects_inconsistent_candidate_reports(self):
+        baseline = self.write_json('baseline.json', make_report([
+            ('test_a.A.test_ok', 'passed'), ('test_a.A.test_fail', 'failed')]))
+        bad_run = make_report([('test_a.A.test_ok', 'passed'), ('test_a.A.test_fail', 'failed')], run=3)
+        bad_counts = make_report([('test_a.A.test_ok', 'passed'), ('test_a.A.test_fail', 'failed')])
+        bad_counts['counts']['failures'] = 5
+        bad_version = make_report([('test_a.A.test_ok', 'passed'), ('test_a.A.test_fail', 'failed')])
+        bad_version['version'] = 2
+        duplicate = make_report([('test_a.A.test_ok', 'passed'), ('test_a.A.test_ok', 'passed'),
+                                 ('test_a.A.test_fail', 'failed')])
+        scenarios = [
+            ('counts.run mismatch', bad_run, 'counts.run'),
+            ('counts mismatch', bad_counts, 'counts.failures'),
+            ('version mismatch', bad_version, 'version must be 1'),
+            ('duplicate ID', duplicate, 'duplicate test ID'),
+        ]
+        for name, report, marker in scenarios:
+            with self.subTest(name=name):
+                candidate = self.write_json(f'bad-candidate-{name.replace(" ", "-")}.json', report)
+                result = self.run_script('--tests', 'core', '--baseline', str(baseline),
+                                         env={'STUB_CANDIDATE_JSON': str(candidate), 'STUB_EXIT': '1'})
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn('baseline comparison: FAIL', result.stdout)
+                self.assertIn(marker, result.stdout)
+                self.assertNotIn('baseline comparison: PASS', result.stdout)
+
+    def test_baseline_detects_status_category_changes(self):
+        baseline = self.write_json('baseline.json', make_report([
+            ('test_a.A.test_ok', 'passed'),
+            ('test_a.A.test_flip', 'failed'),
+            ('test_a.A.test_err', 'error'),
+            ('test_a.A.test_skip', 'skipped'),
+        ]))
+        candidate = self.write_json('candidate.json', make_report([
+            ('test_a.A.test_ok', 'passed'),
+            ('test_a.A.test_flip', 'error'),
+            ('test_a.A.test_err', 'failed'),
+            ('test_a.A.test_skip', 'failed'),
+        ]))
+        result = self.run_script('--tests', 'core', '--baseline', str(baseline),
+                                 env={'STUB_CANDIDATE_JSON': str(candidate), 'STUB_EXIT': '1'})
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('baseline comparison: FAIL', result.stdout)
+        self.assertIn('status changes: 3', result.stdout)
+        self.assertIn('test_a.A.test_flip (status change: failed -> error)', result.stdout)
+        self.assertIn('test_a.A.test_err (status change: error -> failed)', result.stdout)
+        self.assertIn('test_a.A.test_skip (status change: skipped -> failed)', result.stdout)
+        self.assertIn('new failures: 3', result.stdout)
+        self.assertNotIn('new failures: 0', result.stdout)
+
+        # The same failing status categories as the baseline stay allowed.
+        same = self.write_json('same-status.json', make_report([
+            ('test_a.A.test_ok', 'passed'),
+            ('test_a.A.test_flip', 'failed'),
+            ('test_a.A.test_err', 'error'),
+            ('test_a.A.test_skip', 'skipped'),
+        ]))
+        result = self.run_script('--tests', 'core', '--baseline', str(baseline),
+                                 env={'STUB_CANDIDATE_JSON': str(same), 'STUB_EXIT': '1'})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('status changes: 0', result.stdout)
+        self.assertIn('baseline comparison: PASS', result.stdout)
+
+    def test_baseline_module_filter_attributes_fixture_errors_to_their_module(self):
+        baseline = self.write_json('baseline.json', make_report([
+            ('test_alpha.A.test_ok', 'passed'),
+            ('setUpModule (test_alpha)', 'error'),
+            ('test_beta.B.test_bad', 'failed'),
+            ('setUpClass (test_beta.C)', 'error'),
+        ]))
+        candidate = self.write_json('alpha.json', make_report([
+            ('test_alpha.A.test_ok', 'passed'),
+            ('setUpModule (test_alpha)', 'error'),
+        ]))
+        result = self.run_script('--tests', 'none', '--module', 'test_alpha',
+                                 '--baseline', str(baseline),
+                                 env={'STUB_CANDIDATE_JSON': str(candidate), 'STUB_EXIT': '1'})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('baseline: (modules: test_alpha) run=2 bad=1 skipped=0', result.stdout)
+        self.assertIn('missing baseline tests: 0', result.stdout)
+        self.assertIn('baseline comparison: PASS', result.stdout)
+
+        # Losing the alpha fixture error is a missing baseline test.
+        missing = self.write_json('alpha-missing.json', make_report([
+            ('test_alpha.A.test_ok', 'passed'),
+        ]))
+        result = self.run_script('--tests', 'none', '--module', 'test_alpha',
+                                 '--baseline', str(baseline),
+                                 env={'STUB_CANDIDATE_JSON': str(missing), 'STUB_EXIT': '1'})
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('missing baseline tests: 1', result.stdout)
+        self.assertIn('setUpModule (test_alpha)', result.stdout)
+        self.assertIn('baseline comparison: FAIL', result.stdout)
+
+        # A new alpha fixture error is a new failure; beta fixture rows are excluded.
+        baseline_clean = self.write_json('baseline-clean.json', make_report([
+            ('test_alpha.A.test_ok', 'passed'),
+            ('test_beta.B.test_bad', 'failed'),
+            ('setUpClass (test_beta.C)', 'error'),
+        ]))
+        new_fixture = self.write_json('alpha-new-fixture.json', make_report([
+            ('test_alpha.A.test_ok', 'passed'),
+            ('setUpClass (test_alpha.C)', 'error'),
+        ]))
+        result = self.run_script('--tests', 'none', '--module', 'test_alpha',
+                                 '--baseline', str(baseline_clean),
+                                 env={'STUB_CANDIDATE_JSON': str(new_fixture), 'STUB_EXIT': '1'})
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('baseline: (modules: test_alpha) run=1 bad=0 skipped=0', result.stdout)
+        self.assertIn('new failures: 1', result.stdout)
+        self.assertIn('setUpClass (test_alpha.C)', result.stdout)
+        self.assertNotIn('test_beta.B.test_bad', result.stdout)
+        self.assertNotIn('setUpClass (test_beta.C)', result.stdout)
+
+    def test_invalid_baseline_reports_are_rejected(self):
+        cases = [
+            ('version', dict(make_report([('test_a.A.test_ok', 'passed')]), version=2),
+             'version must be 1'),
+            ('run mismatch', make_report([('test_a.A.test_ok', 'passed')], run=5), 'counts.run'),
+            ('summary mismatch', dict(make_report([('test_a.A.test_ok', 'passed')]),
+                                      counts=dict(make_report([('test_a.A.test_ok', 'passed')])['counts'],
+                                                  failures=2)),
+             'counts.failures'),
+            ('duplicate ID', make_report([('test_a.A.test_ok', 'passed'),
+                                          ('test_a.A.test_ok', 'passed')]), 'duplicate test ID'),
+            ('missing key', dict(make_report([('test_a.A.test_ok', 'passed')]),
+                                 counts={'run': 1, 'failures': 0}), 'nonnegative integer'),
+        ]
+        for name, report, marker in cases:
+            with self.subTest(name=name):
+                baseline = self.write_json(f'bad-baseline-{name.replace(" ", "-")}.json', report)
+                result = self.run_script('--tests', 'core', '--baseline', str(baseline))
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn('invalid baseline JSON', result.stderr)
+                self.assertIn(marker, result.stderr)
+                self.assertEqual(self.runner_calls(), [])
 
 
 class VerifyChangeRealRunner(VerifyChangeCase):

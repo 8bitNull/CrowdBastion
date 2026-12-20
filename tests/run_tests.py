@@ -134,6 +134,38 @@ def parallel_worker_argv(test_dir, tiers_path, args, module, timings_path):
     return argv
 
 
+CHILD_COUNT_KEYS = ('run', 'failures', 'errors', 'skipped',
+                    'expected_failures', 'unexpected_successes')
+
+
+def validate_child_report(child, expected_tier, module):
+    """Return a list of structural problems in one parallel child report."""
+    if not isinstance(child, dict):
+        return ['report must be a JSON object']
+    problems = []
+    version = child.get('version')
+    if type(version) is not int or version != 1:
+        problems.append(f'version must be 1 (got {version!r})')
+    tests = child.get('tests')
+    if not isinstance(tests, list):
+        problems.append('tests must be a list')
+    counts = child.get('counts')
+    if not isinstance(counts, dict):
+        problems.append('missing counts object')
+    else:
+        for key in CHILD_COUNT_KEYS:
+            value = counts.get(key)
+            if isinstance(value, bool) or not isinstance(value, int):
+                problems.append(f'counts.{key} must be an integer (got {value!r})')
+    if child.get('tier') != expected_tier:
+        problems.append(f'tier {child.get("tier")!r} does not match requested tier {expected_tier!r}')
+    if 'modules' in child:
+        modules = child.get('modules')
+        if not isinstance(modules, list) or modules != [module]:
+            problems.append(f'modules {modules!r} do not match requested module {module!r}')
+    return problems
+
+
 def run_parallel(suite, test_dir, tiers_path, args, started):
     """Run modules in separate subprocesses, at most args.jobs at a time.
 
@@ -196,11 +228,15 @@ def run_parallel(suite, test_dir, tiers_path, args, started):
                 problems.append(f'module {module} exited with status {code}')
             try:
                 child = json.loads(report_path.read_text())
-                if not isinstance(child, dict) or not isinstance(child.get('tests'), list):
-                    raise ValueError('malformed timing report')
             except (OSError, ValueError) as exc:
                 problems.append(f'module {module} produced no usable report: {exc}')
                 child = None
+            else:
+                report_problems = validate_child_report(child, args.tier, module)
+                if report_problems:
+                    problems.append(
+                        f'module {module} produced an invalid report: ' + '; '.join(report_problems))
+                    child = None
             if code not in (0, 1) or child is None:
                 failed_children.append((module, code, out, err))
             if child is not None:

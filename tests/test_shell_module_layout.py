@@ -75,20 +75,29 @@ def all_definitions(text):
     return set(re.findall(r'^([A-Za-z_][A-Za-z0-9_]*)\(\) [({]', text, re.M))
 
 
+def definition_count(text, name):
+    return len(re.findall(r'^' + re.escape(name) + r'\(\) [({]', text, re.M))
+
+
+def main_defines(text, name):
+    return name in all_definitions(text)
+
+
 class FirewallModuleLayout(unittest.TestCase):
     def test_module_exists_and_defines_moved_helpers(self):
         self.assertTrue(FIREWALL.is_file())
         text = FIREWALL.read_text(encoding='utf-8')
-        found = definitions(text)
+        found = all_definitions(text)
         for name in FUNCTIONS:
             self.assertIn(name, found)
-            self.assertEqual(text.count(name + '() {'), 1)
+            self.assertEqual(definition_count(text, name), 1)
 
     def test_main_sources_module_instead_of_defining_helpers(self):
         text = MAIN.read_text(encoding='utf-8')
-        found = definitions(text)
+        found = all_definitions(text)
         for name in FUNCTIONS:
             self.assertNotIn(name, found)
+            self.assertFalse(main_defines(text, name))
         self.assertIn('# shellcheck source=lib/firewall.sh\n' + SOURCE_LINE, text)
         self.assertEqual(text.count(SOURCE_LINE), 1)
         self.assertLess(text.index('FIREWALL_DROPIN='), text.index(SOURCE_LINE))
@@ -117,16 +126,17 @@ class AppSecModuleLayout(unittest.TestCase):
     def test_module_exists_and_defines_moved_helpers(self):
         self.assertTrue(APPSEC.is_file())
         text = APPSEC.read_text(encoding='utf-8')
-        found = definitions(text)
+        found = all_definitions(text)
         for name in APPSEC_FUNCTIONS:
             self.assertIn(name, found)
-            self.assertEqual(len(re.findall(r'^' + re.escape(name) + r'\(\) \{', text, re.M)), 1)
+            self.assertEqual(definition_count(text, name), 1)
 
     def test_main_sources_module_instead_of_defining_helpers(self):
         text = MAIN.read_text(encoding='utf-8')
-        found = definitions(text)
+        found = all_definitions(text)
         for name in APPSEC_FUNCTIONS:
             self.assertNotIn(name, found)
+            self.assertFalse(main_defines(text, name))
         self.assertIn('# shellcheck source=lib/appsec_audit.sh\n' + APPSEC_SOURCE_LINE, text)
         self.assertEqual(text.count(APPSEC_SOURCE_LINE), 1)
         self.assertLess(text.index('APPSEC_FILE='), text.index(APPSEC_SOURCE_LINE))
@@ -155,16 +165,17 @@ class HealthSummaryModuleLayout(unittest.TestCase):
     def test_module_exists_and_defines_moved_helpers(self):
         self.assertTrue(HEALTH_SUMMARY.is_file())
         text = HEALTH_SUMMARY.read_text(encoding='utf-8')
-        found = definitions(text)
+        found = all_definitions(text)
         for name in HEALTH_SUMMARY_FUNCTIONS:
             self.assertIn(name, found)
-            self.assertEqual(len(re.findall(r'^' + re.escape(name) + r'\(\) \{', text, re.M)), 1)
+            self.assertEqual(definition_count(text, name), 1)
 
     def test_main_sources_module_instead_of_defining_helpers(self):
         text = MAIN.read_text(encoding='utf-8')
-        found = definitions(text)
+        found = all_definitions(text)
         for name in HEALTH_SUMMARY_FUNCTIONS:
             self.assertNotIn(name, found)
+            self.assertFalse(main_defines(text, name))
         self.assertIn('# shellcheck source=lib/health_summary.sh\n' + HEALTH_SUMMARY_SOURCE_LINE, text)
         self.assertEqual(text.count(HEALTH_SUMMARY_SOURCE_LINE), 1)
         self.assertLess(text.index('MAINTENANCE_LOCK='), text.index(HEALTH_SUMMARY_SOURCE_LINE))
@@ -194,18 +205,19 @@ class HubRulesModuleLayout(unittest.TestCase):
     def test_module_exists_and_defines_moved_rules_helpers(self):
         self.assertTrue(HUB_MAINTENANCE.is_file())
         text = HUB_MAINTENANCE.read_text(encoding='utf-8')
-        found = definitions(text)
+        found = all_definitions(text)
         for name in HUB_RULES_FUNCTIONS:
             self.assertIn(name, found)
-            self.assertEqual(len(re.findall(r'^' + re.escape(name) + r'\(\) \{', text, re.M)), 1)
+            self.assertEqual(definition_count(text, name), 1)
         self.assertIn('local rotation="$UPDATE_LOGROTATE_FILE"', text)
         self.assertNotIn('/etc/logrotate.d/', text)
 
     def test_main_sources_module_instead_of_defining_rules_helpers(self):
         text = MAIN.read_text(encoding='utf-8')
-        found = definitions(text)
+        found = all_definitions(text)
         for name in HUB_RULES_FUNCTIONS:
             self.assertNotIn(name, found)
+            self.assertFalse(main_defines(text, name))
         self.assertIn('# shellcheck source=lib/hub_maintenance.sh\n' + HUB_MAINTENANCE_SOURCE_LINE, text)
         self.assertEqual(text.count(HUB_MAINTENANCE_SOURCE_LINE), 1)
         self.assertEqual(text.count(UPDATE_LOGROTATE_FILE_LINE + '\n'), 1)
@@ -278,7 +290,7 @@ class MaintenanceLogRepairModuleLayout(unittest.TestCase):
         found = all_definitions(text)
         for name in LOG_REPAIR_FUNCTIONS:
             self.assertIn(name, found)
-            self.assertEqual(len(re.findall(r'^' + re.escape(name) + r'\(\) \{', text, re.M)), 1)
+            self.assertEqual(definition_count(text, name), 1)
 
     def test_main_sources_module_instead_of_defining_log_repair_helpers(self):
         text = MAIN.read_text(encoding='utf-8')
@@ -289,6 +301,36 @@ class MaintenanceLogRepairModuleLayout(unittest.TestCase):
         self.assertEqual(text.count(MAINTENANCE_SOURCE_LINE + '\n'), 1)
         self.assertLess(text.index(MAINTENANCE_LOCK_LINE), text.index(MAINTENANCE_SOURCE_LINE))
         self.assertLess(text.index(CORE_RULES_CHANGED_LINE), text.index(MAINTENANCE_SOURCE_LINE))
+
+
+
+class DefinitionDetectionRegression(unittest.TestCase):
+    def test_all_definitions_covers_brace_and_subshell_forms(self):
+        text = (
+            'brace_helper() {\n'
+            '    :\n'
+            '}\n'
+            'subshell_helper() (\n'
+            '    :\n'
+            ')\n'
+        )
+        found = all_definitions(text)
+        self.assertIn('brace_helper', found)
+        self.assertIn('subshell_helper', found)
+        self.assertEqual(definition_count(text, 'brace_helper'), 1)
+        self.assertEqual(definition_count(text, 'subshell_helper'), 1)
+
+    def test_duplicate_subshell_definition_in_main_is_detected(self):
+        for name in FUNCTIONS + FIREWALL_OPS_FUNCTIONS + APPSEC_FUNCTIONS + APPSEC_ACTION_FUNCTIONS + HEALTH_SUMMARY_FUNCTIONS + WEBUI_FUNCTIONS + HUB_RULES_FUNCTIONS + HUB_COLLECTIONS_FUNCTIONS + ADVANCED_MENU_FUNCTIONS + LOG_REPAIR_FUNCTIONS + (SMART_AUDIT_FUNCTION,):
+            with self.subTest(name=name):
+                simulated_main = f'some_other() {{ :; }}\n{name}() (\n    :\n)\n'
+                self.assertFalse(name not in all_definitions(simulated_main))
+                self.assertTrue(main_defines(simulated_main, name))
+                self.assertEqual(definition_count(simulated_main, name), 1)
+        # The real main must still define none of the moved names, including subshell syntax.
+        real_main = MAIN.read_text(encoding='utf-8')
+        moved = set(FUNCTIONS + FIREWALL_OPS_FUNCTIONS + APPSEC_FUNCTIONS + APPSEC_ACTION_FUNCTIONS + HEALTH_SUMMARY_FUNCTIONS + WEBUI_FUNCTIONS + HUB_RULES_FUNCTIONS + HUB_COLLECTIONS_FUNCTIONS + ADVANCED_MENU_FUNCTIONS + LOG_REPAIR_FUNCTIONS + (SMART_AUDIT_FUNCTION,))
+        self.assertEqual(moved & all_definitions(real_main), set())
 
 
 if __name__ == '__main__':
