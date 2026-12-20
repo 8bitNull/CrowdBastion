@@ -335,7 +335,13 @@ wait
 printf 'PID PPID STAT COMMAND\n42 1 Ss nginx: master process nginx\n100 42 S nginx: worker process\n'
 ''')
         docker.chmod(0o755)
-        overrides = 'unset -f docker timeout sleep; export PATH='+shlex.quote(str(bindir))+':"$PATH"'
+        # Measure the budget with a pure-bash monotonic clock in this test so
+        # python3 startup cost cannot consume the 200ms window under test.
+        overrides = ('export LC_ALL=C\n'
+            'nginx_monotonic_us() {\n'
+            ' if [[ -n "$EPOCHREALTIME" ]]; then printf "%s\\n" "${EPOCHREALTIME/./}"; else date +%s%6N; fi\n'
+            '}\n'
+            'unset -f docker timeout sleep; export PATH='+shlex.quote(str(bindir))+':"$PATH"')
         result = self.run_shell('''
 started=$(nginx_monotonic_us) || exit 90
 deadline=$((started+200000))
