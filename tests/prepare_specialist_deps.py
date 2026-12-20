@@ -10,10 +10,12 @@ are verified individually and unpacked together into one ``extract_dir`` with
 ``dpkg-deb -x`` (never installed). Only the Python standard library is used.
 Downloads are HTTPS-only, written to a temporary file, hashed, and moved into
 place only after the digest matches. Members of ``debs`` packages are inspected
-before extraction: path traversal, absolute symlinks, symlinks escaping the
-extraction prefix, hard links and special file types are rejected; links that
-stay inside the extraction prefix are kept because the runtime libraries
-resolve their sonames through them.
+before extraction: path traversal (including any raw ``..`` component),
+absolute symlinks, symlinks escaping the extraction prefix, hard links and
+special file types are rejected; links that stay inside the extraction prefix
+are kept because the runtime libraries resolve their sonames through them, and
+after extraction every symlink is re-checked with ``realpath`` to resolve
+inside the staging directory.
 
 Exit status: 0 when every selected resource is ready, 1 when any selected
 resource is missing, unverified or mismatched, 2 on usage/manifest errors.
@@ -41,6 +43,15 @@ KINDS = ('tar', 'deb', 'debs', 'archive', 'manual', 'python')
 SIMPLE_NAME_RE = re.compile(r'[A-Za-z0-9._+~-]+')
 SHA256_RE = re.compile(r'^[0-9a-f]{64}$')
 CHUNK = 1024 * 1024
+# Files that must exist inside a prepared ``debs`` extract_dir for resources
+# whose payload is known to the preparer; a stale/partial cache missing any of
+# them is re-extracted instead of being treated as ready.
+DEBS_REQUIRED_FILES = {
+    'nginx-lua-runtime': (
+        'usr/lib/nginx/modules/ngx_http_lua_module.so',
+        'usr/lib/nginx/modules/ndk_http_module.so',
+    ),
+}
 
 
 class ManifestError(ValueError):
@@ -56,6 +67,11 @@ def load_manifest(path):
         raise ManifestError(f'清单不是合法 JSON {path}: {error}') from error
     validate_manifest(data)
     return data
+
+
+def check_archive_name(value, label):
+    if not isinstance(value, str) or not SIMPLE_NAME_RE.fullmatch(value) or value in ('.', '..'):
+        raise ManifestError(f'{label}: archive 必须是简单文件名')
 
 
 def validate_manifest(data):
@@ -124,8 +140,7 @@ def validate_manifest(data):
                         raise ManifestError(f'{label}: {field} 必须是非空字符串')
                 if not isinstance(package['url'], str) or not package['url'].startswith('https://'):
                     raise ManifestError(f'{label}: url 必须是 https:// 地址')
-                if not isinstance(package['archive'], str) or not SIMPLE_NAME_RE.fullmatch(package['archive']):
-                    raise ManifestError(f'{label}: archive 必须是简单文件名')
+                check_archive_name(package['archive'], label)
                 if package['archive'] in seen_archives:
                     raise ManifestError(f'{label}: archive 文件名重复')
                 seen_archives.add(package['archive'])
@@ -136,8 +151,7 @@ def validate_manifest(data):
         elif kind in ('tar', 'deb', 'archive'):
             if not isinstance(url, str) or not url.startswith('https://'):
                 raise ManifestError(f'{name}: url 必须是 https:// 地址')
-            if not isinstance(entry['archive'], str) or not SIMPLE_NAME_RE.fullmatch(entry['archive']):
-                raise ManifestError(f'{name}: archive 必须是简单文件名')
+            check_archive_name(entry['archive'], name)
             if not isinstance(entry['target'], str) or not entry['target']:
                 raise ManifestError(f'{name}: target 必须是非空相对路径')
             check_relative(entry['target'], f'{name}: target')
@@ -254,12 +268,20 @@ def extract_tar(archive, extract_dir):
 
 
 def _check_deb_member(member):
-    """Reject traversal and special members; allow links that stay in the prefix."""
+    """Reject traversal and special members; allow links that stay in the prefix.
+
+    Any raw ``..`` path component is rejected outright: ``normpath`` alone would
+    collapse ``./usr/a/../../evil`` to ``evil`` and let the kernel resolve the
+    original path outside the extraction directory when combined with a
+    symlinked directory.
+    """
     name = member.name
     if not isinstance(name, str) or not name:
         raise ValueError('归档成员名为空')
     if name.startswith('/'):
         raise ValueError(f'归档成员路径无效（绝对路径）: {name}')
+    if '..' in name.split('/'):
+        raise ValueError(f'归档成员路径无效（包含 .. 分量）: {name}')
     normalized = posixpath.normpath(name)
     if normalized == '..' or normalized.startswith('../'):
         raise ValueError(f'归档成员路径无效（路径穿越）: {name}')
@@ -321,6 +343,24 @@ def extract_deb(archive, extract_dir):
         raise RuntimeError(f'dpkg-deb -x 失败: {result.stderr.strip()}')
 
 
+def _verify_staging_links(staging):
+    """Ensure every symlink inside ``staging`` resolves inside ``staging``."""
+    root = os.path.realpath(staging)
+    for dirpath, dirnames, filenames in os.walk(staging, followlinks=False):
+        for entry in dirnames + filenames:
+            path = os.path.join(dirpath, entry)
+            if not os.path.islink(path):
+                continue
+            resolved = os.path.realpath(path)
+            try:
+                inside = os.path.commonpath([root, resolved]) == root
+            except ValueError:
+                inside = False
+            if not inside:
+                raise ValueError(
+                    f'解包后符号链接越出解包目录: {os.path.relpath(path, staging)} -> {os.readlink(path)}')
+
+
 def extract_debs(archives, extract_dir):
     """Validate all packages first, then unpack them into one fresh directory."""
     for archive in archives:
@@ -339,6 +379,7 @@ def extract_debs(archives, extract_dir):
                                     capture_output=True, text=True, timeout=120)
             if result.returncode != 0:
                 raise RuntimeError(f'dpkg-deb -x 失败 ({Path(archive).name}): {result.stderr.strip()}')
+        _verify_staging_links(staging)
         if extract_dir.exists():
             shutil.rmtree(extract_dir)
         os.replace(staging, extract_dir)
@@ -441,6 +482,16 @@ def prepare_resource(entry, dest, *, verify_only, offline, log):
     return 'ok', entry['env']
 
 
+def _target_executable(path):
+    return path.is_file() and os.access(path, os.X_OK)
+
+
+def _missing_debs_key_files(entry, dest):
+    extract_dir = dest / entry['extract_dir']
+    return [rel for rel in DEBS_REQUIRED_FILES.get(entry['name'], ())
+            if not (extract_dir / rel).is_file()]
+
+
 def _prepare_debs(entry, dest, *, verify_only, offline, log):
     name = entry['name']
     packages = entry['packages']
@@ -460,19 +511,28 @@ def _prepare_debs(entry, dest, *, verify_only, offline, log):
             return 'failed', {}
     target = dest / entry['target']
     if verify_only:
-        if not target.exists():
-            log(f'[missing] {name}: 已校验全部 {len(packages)} 个包但缺少目标 {target}')
+        if not _target_executable(target):
+            log(f'[missing] {name}: 已按顺序校验 {len(packages)} 个包但缺少目标 {target}（需为常规可执行文件）')
+            return 'failed', {}
+        missing_keys = _missing_debs_key_files(entry, dest)
+        if missing_keys:
+            log(f'[missing] {name}: 缺少关键文件 {", ".join(missing_keys)}（位于 {dest / entry["extract_dir"]}）')
             return 'failed', {}
         log(f'[verified] {name}: {len(packages)} 个包与目标 {target}')
         return 'ok', entry['env']
-    if not target.exists():
+    missing_keys = _missing_debs_key_files(entry, dest)
+    if not _target_executable(target) or missing_keys:
         try:
             extract_debs(archives, dest / entry['extract_dir'])
         except Exception as error:  # noqa: BLE001
             log(f'[failed] {name}: 解包失败: {error}')
             return 'failed', {}
-    if not target.exists():
-        log(f'[failed] {name}: 解包后缺少目标 {target}')
+    if not _target_executable(target):
+        log(f'[failed] {name}: 解包后缺少目标 {target}（需为常规可执行文件）')
+        return 'failed', {}
+    missing_keys = _missing_debs_key_files(entry, dest)
+    if missing_keys:
+        log(f'[failed] {name}: 解包后缺少关键文件 {", ".join(missing_keys)}')
         return 'failed', {}
     return 'ok', entry['env']
 
