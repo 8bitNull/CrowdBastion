@@ -116,4 +116,3 @@ install_crowdsec_core() (
         relay_after_install local
     fi
 )
-
