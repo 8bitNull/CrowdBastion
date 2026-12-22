@@ -18,7 +18,7 @@ network_runtime_entry_valid() {
 
 network_tool() {
     local manager="${SCRIPT_DIR}/crowdbastion.sh"
-    if [[ $# -eq 1 && "$1" == status && "${MANAGER_FILE##*/}" == manager.sh &&
+    if [[ "${MANAGER_FILE##*/}" == manager.sh &&
             "$SCRIPT_DIR" == "${MAINTENANCE_RUNTIME}/current" ]] &&
             network_runtime_entry_valid "$MAINTENANCE_RUNTIME"; then
         manager="${SCRIPT_DIR}/manager.sh"

@@ -138,10 +138,11 @@ python3() { printf 'ARG:%s\n' "$@"; }
         result = self.run_entry(current/'manager.sh', 'main --network-status')
         self.assertEqual(self.manager_from(result, 'status'), str(current/'crowdbastion.sh'))
 
-    def test_non_status_actions_keep_original_manager_reference(self):
+    def test_non_status_actions_use_copy_manager_for_valid_maintenance_copy(self):
         runtime = self.installed_runtime()
         entry = runtime/'current/manager.sh'
-        expected = str(runtime/'current/crowdbastion.sh')
+        expected = str(runtime/'current/manager.sh')
+        self.assertFalse((runtime/'current/crowdbastion.sh').exists())
         for action in ('plan', 'apply', 'verify', 'commit', 'rollback'):
             with self.subTest(action=action):
                 result = self.run_entry(entry, 'network_tool '+action)

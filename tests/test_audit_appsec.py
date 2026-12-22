@@ -85,6 +85,70 @@ class AppSecAudit(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(file.read_text(), original)
 
+    def test_host_policy_success_changes_only_explicit_keys_and_preserves_rest(self):
+        file = self.config/'bouncers/crowdsec-openresty-bouncer.conf'
+        file.parent.mkdir()
+        file.write_text('# keep administrator comment\n'
+                        'API_KEY=host-secret\n'
+                        'APPSEC_URL=http://127.0.0.1:7422\n'
+                        'APPSEC_DROP_UNREADABLE_BODY=false\n'
+                        'LAPI_FAILURE_ACTION=passthrough\n'
+                        'CUSTOM_OPTION=keep\n')
+        result = self.run_shell(
+            f'configure_appsec_policy "{file}" true deny', 'y\n',
+            'openresty() { record openresty "$@"; return 0; }')
+        self.assertEqual(result.returncode, 0, result.stdout+result.stderr)
+        self.assertEqual(file.read_text(),
+                         '# keep administrator comment\n'
+                         'API_KEY=host-secret\n'
+                         'APPSEC_URL=http://127.0.0.1:7422\n'
+                         'LAPI_FAILURE_ACTION=passthrough\n'
+                         'CUSTOM_OPTION=keep\n'
+                         'APPSEC_DROP_UNREADABLE_BODY=true\n'
+                         'APPSEC_FAILURE_ACTION=deny\n')
+        commands = self.commands()
+        self.assertIn('openresty -t', commands)
+        self.assertIn('systemctl reload openresty', commands)
+        self.assertNotIn('docker', commands)
+
+    def test_host_policy_reload_failure_restores_original_file_byte_for_byte(self):
+        file = self.config/'bouncers/crowdsec-openresty-bouncer.conf'
+        file.parent.mkdir()
+        original = ('# keep administrator comment\n'
+                    'API_KEY=host-secret\n'
+                    'APPSEC_URL=http://127.0.0.1:7422\n'
+                    'APPSEC_DROP_UNREADABLE_BODY=false\n'
+                    'APPSEC_FAILURE_ACTION=passthrough\n'
+                    'LAPI_FAILURE_ACTION=deny\n'
+                    'CUSTOM_OPTION=keep\n')
+        file.write_bytes(original.encode())
+        overrides = '''openresty() { record openresty "$@"; return 0; }
+eval "$(declare -f systemctl | sed '1s/systemctl/systemctl_base/')"
+systemctl() {
+ if [[ "$1" == reload && "$2" == openresty ]]; then
+  record systemctl "$@"
+  local count=0
+  [[ ! -f "$TRACE.reloads" ]] || read -r count < "$TRACE.reloads"
+  count=$((count+1))
+  printf '%s\\n' "$count" > "$TRACE.reloads"
+  if [[ "$count" == 1 ]]; then return 1; fi
+  nginx_test_reload
+  return 0
+ fi
+ systemctl_base "$@"
+}
+'''
+        result = self.run_shell(
+            f'configure_appsec_policy "{file}" true deny', 'y\n', overrides)
+        self.assertNotEqual(result.returncode, 0, result.stdout+result.stderr)
+        self.assertEqual(file.read_bytes(), original.encode())
+        commands = self.commands()
+        self.assertEqual(commands.count('openresty -t'), 2)
+        self.assertEqual(commands.count('systemctl reload openresty'), 2)
+        self.assertNotIn('正文及 AppSec/LAPI 故障策略已按选择配置', result.stdout)
+        self.assertNotIn('恢复不完整', result.stderr)
+        self.assertNotIn('docker', commands)
+
     def test_official_prometheus_counters_are_read(self):
         helper = self.helper()
         self.assertEqual(helper.counters('cs_appsec_reqs_total{source="appsec"} 2\ncs_appsec_block_total{source="appsec"} 1\ncs_appsec_rule_hits{rule_name="crowdsecurity/vpatch-env-access"} 1\n'), {'processed':2,'blocked':1,'rules':1})

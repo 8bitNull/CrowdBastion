@@ -47,6 +47,7 @@
     "test_flow_probe_module_layout",
     "test_forwardx_review_regressions",
     "test_lock_safety",
+    "test_module_loading",
     "test_network",
     "test_port_policy",
     "test_profile_privacy",
