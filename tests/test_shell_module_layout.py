@@ -65,6 +65,26 @@ LOG_REPAIR_FUNCTIONS = (
     'repair_log_acquis', 'enable_prometheus_metrics', 'bind_crowdsec_console',
     'enable_sqlite_wal',
 )
+INSTALL_CORE = ROOT / 'lib' / 'install_core.sh'
+INSTALL_CORE_FUNCTIONS = ('install_crowdsec_core',)
+INSTALL_CORE_SOURCE_LINE = 'source "${SCRIPT_DIR}/lib/install_core.sh"'
+UNINSTALL = ROOT / 'lib' / 'uninstall.sh'
+UNINSTALL_FUNCTIONS = (
+    'v2bx_purge_preflight', 'audit_crowdsec_residuals',
+    'deep_purge_residuals', 'uninstall_crowdsec_all',
+    'manage_uninstall_center',
+)
+UNINSTALL_SOURCE_LINE = 'source "${SCRIPT_DIR}/lib/uninstall.sh"'
+PATH_CONSTANT_LINES = (
+    'CS_DATA_DIR="/var/lib/crowdsec"',
+    'SYSTEMD_UNIT_DIR="/etc/systemd/system"',
+    'SSH_AUTH_LOG="/var/log/auth.log"',
+    'SSH_SECURE_LOG="/var/log/secure"',
+    'V2BX_OBSERVER_LIB_DIR="/usr/local/lib/crowdsec-v2bx-observer"',
+    'V2BX_OBSERVER_STATE_DIR="/var/lib/crowdsec-v2bx-observer"',
+    'V2BX_ALERTS_LIB_DIR="/usr/local/lib/crowdsec-v2bx-alerts"',
+    'V2BX_ALERTS_STATE_DIR="/var/lib/crowdsec-v2bx-alerts"',
+)
 
 
 def definitions(text):
@@ -314,6 +334,71 @@ class MaintenanceLogRepairModuleLayout(unittest.TestCase):
 
 
 
+class InstallCoreModuleLayout(unittest.TestCase):
+    def test_module_exists_and_defines_moved_install_core_once(self):
+        self.assertTrue(INSTALL_CORE.is_file())
+        text = INSTALL_CORE.read_text(encoding='utf-8')
+        found = all_definitions(text)
+        for name in INSTALL_CORE_FUNCTIONS:
+            self.assertIn(name, found)
+            self.assertEqual(definition_count(text, name), 1)
+            self.assertEqual(len(re.findall(r'^' + re.escape(name) + r'\(\) \(', text, re.M)), 1)
+
+    def test_module_uses_hoisted_paths_without_host_literals(self):
+        text = INSTALL_CORE.read_text(encoding='utf-8')
+        self.assertIn('prepare_relay_logs "$SSH_AUTH_LOG" "$SSH_SECURE_LOG"', text)
+        self.assertNotIn('/var/log/auth.log', text)
+        self.assertNotIn('/var/log/secure', text)
+
+    def test_main_sources_module_instead_of_defining_install_core(self):
+        text = MAIN.read_text(encoding='utf-8')
+        found = all_definitions(text)
+        for name in INSTALL_CORE_FUNCTIONS:
+            self.assertNotIn(name, found)
+            self.assertFalse(main_defines(text, name))
+        self.assertIn('# shellcheck source=lib/install_core.sh\n' + INSTALL_CORE_SOURCE_LINE, text)
+        self.assertEqual(text.count(INSTALL_CORE_SOURCE_LINE), 1)
+        self.assertIn('main_operation', found)
+        self.assertIn('configure_log_acquis', found)
+        for line in PATH_CONSTANT_LINES[:4]:
+            self.assertEqual(text.count(line + '\n'), 1)
+            self.assertLess(text.index(line), text.index(INSTALL_CORE_SOURCE_LINE))
+
+
+class UninstallModuleLayout(unittest.TestCase):
+    def test_module_exists_and_defines_moved_uninstall_helpers_once(self):
+        self.assertTrue(UNINSTALL.is_file())
+        text = UNINSTALL.read_text(encoding='utf-8')
+        found = all_definitions(text)
+        for name in UNINSTALL_FUNCTIONS:
+            self.assertIn(name, found)
+            self.assertEqual(definition_count(text, name), 1)
+
+    def test_module_uses_hoisted_paths_and_defensive_removal_guards(self):
+        text = UNINSTALL.read_text(encoding='utf-8')
+        for literal in ('/var/lib/crowdsec', '/usr/local/lib/crowdsec-v2bx',
+                        '/var/lib/crowdsec-v2bx', '/etc/systemd/system'):
+            self.assertNotIn(literal, text)
+        self.assertIn('${SYSTEMD_UNIT_DIR}/${service}.service', text)
+        for guard in ('${CS_DIR:?}', '${CS_DATA_DIR:?}', '${WEBUI_DIR:?}',
+                      '${MAINTENANCE_RUNTIME:?}', '${HUB_RUNNER_DIR:?}'):
+            self.assertIn(guard, text)
+
+    def test_main_sources_module_instead_of_defining_uninstall_helpers(self):
+        text = MAIN.read_text(encoding='utf-8')
+        found = all_definitions(text)
+        for name in UNINSTALL_FUNCTIONS:
+            self.assertNotIn(name, found)
+            self.assertFalse(main_defines(text, name))
+        self.assertIn('# shellcheck source=lib/uninstall.sh\n' + UNINSTALL_SOURCE_LINE, text)
+        self.assertEqual(text.count(UNINSTALL_SOURCE_LINE), 1)
+        self.assertIn('main_operation', found)
+        self.assertIn('configure_log_acquis', found)
+        for line in PATH_CONSTANT_LINES:
+            self.assertEqual(text.count(line + '\n'), 1)
+            self.assertLess(text.index(line), text.index(UNINSTALL_SOURCE_LINE))
+
+
 class DefinitionDetectionRegression(unittest.TestCase):
     def test_all_definitions_covers_brace_and_subshell_forms(self):
         text = (
@@ -331,7 +416,7 @@ class DefinitionDetectionRegression(unittest.TestCase):
         self.assertEqual(definition_count(text, 'subshell_helper'), 1)
 
     def test_duplicate_subshell_definition_in_main_is_detected(self):
-        for name in FUNCTIONS + FIREWALL_OPS_FUNCTIONS + APPSEC_FUNCTIONS + APPSEC_ACTION_FUNCTIONS + HEALTH_SUMMARY_FUNCTIONS + WEBUI_FUNCTIONS + HUB_RULES_FUNCTIONS + HUB_COLLECTIONS_FUNCTIONS + ADVANCED_MENU_FUNCTIONS + LOG_REPAIR_FUNCTIONS + (SMART_AUDIT_FUNCTION,):
+        for name in FUNCTIONS + FIREWALL_OPS_FUNCTIONS + APPSEC_FUNCTIONS + APPSEC_ACTION_FUNCTIONS + HEALTH_SUMMARY_FUNCTIONS + WEBUI_FUNCTIONS + HUB_RULES_FUNCTIONS + HUB_COLLECTIONS_FUNCTIONS + ADVANCED_MENU_FUNCTIONS + LOG_REPAIR_FUNCTIONS + INSTALL_CORE_FUNCTIONS + UNINSTALL_FUNCTIONS + (SMART_AUDIT_FUNCTION,):
             with self.subTest(name=name):
                 simulated_main = f'some_other() {{ :; }}\n{name}() (\n    :\n)\n'
                 self.assertFalse(name not in all_definitions(simulated_main))
@@ -339,7 +424,7 @@ class DefinitionDetectionRegression(unittest.TestCase):
                 self.assertEqual(definition_count(simulated_main, name), 1)
         # The real main must still define none of the moved names, including subshell syntax.
         real_main = MAIN.read_text(encoding='utf-8')
-        moved = set(FUNCTIONS + FIREWALL_OPS_FUNCTIONS + APPSEC_FUNCTIONS + APPSEC_ACTION_FUNCTIONS + HEALTH_SUMMARY_FUNCTIONS + WEBUI_FUNCTIONS + HUB_RULES_FUNCTIONS + HUB_COLLECTIONS_FUNCTIONS + ADVANCED_MENU_FUNCTIONS + LOG_REPAIR_FUNCTIONS + (SMART_AUDIT_FUNCTION,))
+        moved = set(FUNCTIONS + FIREWALL_OPS_FUNCTIONS + APPSEC_FUNCTIONS + APPSEC_ACTION_FUNCTIONS + HEALTH_SUMMARY_FUNCTIONS + WEBUI_FUNCTIONS + HUB_RULES_FUNCTIONS + HUB_COLLECTIONS_FUNCTIONS + ADVANCED_MENU_FUNCTIONS + LOG_REPAIR_FUNCTIONS + INSTALL_CORE_FUNCTIONS + UNINSTALL_FUNCTIONS + (SMART_AUDIT_FUNCTION,))
         self.assertEqual(moved & all_definitions(real_main), set())
 
 

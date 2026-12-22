@@ -7,10 +7,18 @@ SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 MANAGER_FILE="${BASH_SOURCE[0]}"
 CONFIG_HELPER="${SCRIPT_DIR}/lib/crowdsec_config.py"
 CS_DIR="/etc/crowdsec"
+CS_DATA_DIR="/var/lib/crowdsec"
+SYSTEMD_UNIT_DIR="/etc/systemd/system"
+SSH_AUTH_LOG="/var/log/auth.log"
+SSH_SECURE_LOG="/var/log/secure"
 NODE_ROLES_FILE="/var/lib/crowdbastion/node-roles.json"
 USER_FLOW_FILE="/var/lib/crowdbastion/user-flow.json"
 RELAY_ACCEPTANCE_FILE="/var/lib/crowdbastion/relay-acceptance.json"
 V2BX_OBSERVER_INSTALLED_CONFIG="/usr/local/lib/crowdsec-v2bx-observer/config.json"
+V2BX_OBSERVER_LIB_DIR="/usr/local/lib/crowdsec-v2bx-observer"
+V2BX_OBSERVER_STATE_DIR="/var/lib/crowdsec-v2bx-observer"
+V2BX_ALERTS_LIB_DIR="/usr/local/lib/crowdsec-v2bx-alerts"
+V2BX_ALERTS_STATE_DIR="/var/lib/crowdsec-v2bx-alerts"
 NODE_ROLES=''
 WEBUI_DIR="/opt/crowdsec-web-ui"
 CRON_FILE="/etc/cron.d/crowdsec-autoupdate"
@@ -71,6 +79,10 @@ source "${SCRIPT_DIR}/lib/appsec_audit.sh"
 source "${SCRIPT_DIR}/lib/relay.sh"
 # shellcheck source=lib/v2bx.sh
 source "${SCRIPT_DIR}/lib/v2bx.sh"
+# shellcheck source=lib/install_core.sh
+source "${SCRIPT_DIR}/lib/install_core.sh"
+# shellcheck source=lib/uninstall.sh
+source "${SCRIPT_DIR}/lib/uninstall.sh"
 # shellcheck source=lib/protocol_guidance.sh
 source "${SCRIPT_DIR}/lib/protocol_guidance.sh"
 # shellcheck source=lib/remote_bouncer.sh
@@ -315,120 +327,6 @@ detect_admin_ip() {
     fi
 }
 
-install_crowdsec_core() (
-    local profile="${1:-web}" acquisition_paths=()
-    local prepared_plan="${2:-}" preparation="${3:-}"
-    case "$profile" in web|relay) ;; *) log_err '未知安装模式。'; return 1 ;; esac
-    remote_bouncer_local_core_guard || return 1
-    if [[ -f "${CS_DIR}/bouncers/crowdsec-firewall-bouncer.yaml" ]]; then
-        require_yaml || return 1
-        python3 "${SCRIPT_DIR}/lib/crowdsec_firewall.py" guard "${CS_DIR}/bouncers/crowdsec-firewall-bouncer.yaml" || return 1
-    fi
-    CORE_CONFIG_TRACKING=true
-    CORE_CONFIG_PENDING=false
-    trap hub_workflow_exit EXIT
-    trap 'exit 130' INT
-    trap 'exit 143' TERM
-    case "${OS_ID}" in
-        debian|ubuntu|centos|rhel|almalinux|rocky|fedora) ;;
-        *) log_err "当前系统不在安装支持范围: ${OS_ID}"; return 1 ;;
-    esac
-    require_commands systemctl || return 1
-    if [[ "$preparation" == apply ]]; then
-        [[ "${MAINTENANCE_LOCK_HELD:-}" == true ]] || return 75
-        # shellcheck disable=SC2030 # install_crowdsec_core is a subshell function; CURRENT_IP is intentionally scoped to it
-        CURRENT_IP=$(flow_tool core-plan-read "$prepared_plan" "$profile") || return 1
-    else
-        detect_admin_ip
-        if [[ -z "$CURRENT_IP" ]]; then
-            prompt CURRENT_IP '管理员公网 IP（留空仅放行内网；Ctrl+D 取消）: ' || return 1
-        fi
-    fi
-    # Validate the address with the standard library before any dependency install.
-    if [[ -n "$CURRENT_IP" ]] && ! python3 -c 'import ipaddress,sys; ipaddress.ip_address(sys.argv[1])' "$CURRENT_IP" 2>/dev/null; then
-        log_err '管理员 IP 无效，尚未安装或修改配置。'
-        return 1
-    fi
-    local fresh=true
-    if command -v crowdsec >/dev/null 2>&1 && [[ -f "${CS_DIR}/config.yaml" ]]; then fresh=false; fi
-    if [[ "$preparation" != apply ]]; then
-    printf '\n本次变更预览\n系统：%s / %s；安装用途：%s\n' "$OS_ID" "$(uname -m)" "$profile"
-    if [[ "$fresh" == true ]]; then
-        printf '已有部署：未发现完整的本地核心；将配置官方软件源并安装 CrowdSec。\n'
-    else
-        printf '已有部署：发现本地核心，保留现有软件源及核心版本，补齐缺少的组件。\n'
-    fi
-    printf '软件包：系统依赖、CrowdSec、Firewall Bouncer；已有后端沿用，新装使用 iptables/ipset。\n'
-    printf '配置：补齐 %s 规则与采集、管理员放行、Prometheus 指标；配置修改前备份到 %s。\n' "$profile" "$UPDATE_BACKUPS"
-    printf '服务：启用并按配置变化重启 CrowdSec，启动防火墙 Bouncer；管理员放行来源：%s。\n' "${CURRENT_IP:-未指定公网 IP，仅放行内网}"
-    printf '防火墙 Bouncer 将写入封禁规则；管理员 AllowList 同时旁路 AppSec，请确认来源准确。\n软件包和软件源不提供整体事务回滚；实际流量阻断需另行验收。\n'
-    confirm '按上述范围继续安装或补齐配置？' || { log_info '已取消安装，未安装软件包或修改防护配置。'; return 0; }
-    fi
-    if [[ "$preparation" == prepare ]]; then
-        flow_tool core-plan "$prepared_plan" "$profile" "${CURRENT_IP:-}"
-        return $?
-    fi
-    [[ "$OS_ID" =~ ^(debian|ubuntu)$ && "$fresh" == true ]] && { apt-get update || return 1; }
-    case "$OS_ID" in
-        debian|ubuntu) install_packages curl ca-certificates python3 python3-yaml || return 1 ;;
-        *) install_packages curl ca-certificates python3 python3-pyyaml || return 1 ;;
-    esac
-    require_yaml || return 1
-    if [[ -n "$CURRENT_IP" ]] && ! yaml_tool ip "$CURRENT_IP"; then
-        log_err '管理员 IP 无效，尚未安装 CrowdSec。'
-        return 1
-    fi
-    if [[ "$fresh" == true ]]; then
-        local installer
-        installer=$(mktemp) || return 1
-        # 安装脚本内容由上游更新，不固定哈希；仅允许官方 HTTPS 下载并禁止跳转降级。
-        if ! curl -fLsS --proto '=https' --proto-redir '=https' --connect-timeout 10 --max-time 120 https://install.crowdsec.net -o "$installer" || ! bash "$installer"; then
-            rm -f "$installer"
-            log_err '官方软件源配置失败。'
-            return 1
-        fi
-        rm -f "$installer"
-    else
-        log_info '已有核心安装，保留软件源及现有版本。'
-    fi
-    install_packages crowdsec || return 1
-    install_bouncer_package || return 1
-    require_core || return 1
-    if [[ "$profile" == relay ]]; then
-        log_info '纯中转节点精简模式：仅补齐系统/SSH 规则与采集；已有 Web/AppSec 配置保留。'
-        install_collections crowdsecurity/linux crowdsecurity/sshd crowdsecurity/whitelist-good-actors || return $?
-        prepare_relay_logs /var/log/auth.log /var/log/secure || return 1
-        acquisition_paths=("$LOG_REPAIR_FILE")
-    else
-        install_collections crowdsecurity/linux crowdsecurity/sshd crowdsecurity/nginx crowdsecurity/nginx-proxy-manager crowdsecurity/http-cve crowdsecurity/base-http-scenarios crowdsecurity/whitelist-good-actors || return $?
-        prepare_log_repair || return 1
-        acquisition_paths=("$LOG_REPAIR_FILE" "$LOG_PRESET_FILE")
-    fi
-    begin_config_change "${CS_DIR}/parsers/s02-enrich/99-admin-whitelist.yaml" "${acquisition_paths[@]}" "${CS_DIR}/config.yaml" "${CS_DIR}/config.yaml.local" || { cleanup_log_repair; return 1; }
-    if ! yaml_tool whitelist "${CS_DIR}/parsers/s02-enrich/99-admin-whitelist.yaml" "$CURRENT_IP" || ! apply_staged_log_repair || ! enable_prometheus_metrics || ! systemctl enable crowdsec || ! apply_core_config; then
-        restore_config_change
-        cleanup_log_repair
-        return 1
-    fi
-    cleanup_log_repair
-    systemctl enable --now crowdsec-firewall-bouncer || return 1
-    if [[ "$(yaml_tool bouncer-mode "${CS_DIR}/bouncers/crowdsec-firewall-bouncer.yaml")" == iptables ]]; then
-        repair_firewall_startup || return 1
-    fi
-    if ! systemctl is-active --quiet crowdsec-firewall-bouncer; then
-        log_err 'Firewall Bouncer 未运行，请查看 journalctl -u crowdsec-firewall-bouncer。'
-        return 1
-    fi
-    log_succ 'CrowdSec 和 Firewall Bouncer 服务已启动。'
-    log_info '请用首页 [1] 检查日志采集和 Bouncer 注册；Docker 转发流量需要对应防火墙链。'
-    if [[ "$profile" == relay ]]; then
-        log_info '请用 cscli metrics 核验 SSH 日志读取与解析；自定义 SSH unit/日志路径需人工核对。'
-        log_info '使用 --relay-status 检查 INPUT/FORWARD 和 IPv4/IPv6 规则；实际中转业务阻断尚未验证。'
-        log_info '此模式不提供 gost/realm 专用行为检测、连接限速或带宽型 DDoS 清洗。'
-        relay_after_install local
-    fi
-)
-
 configure_log_acquis() {
     local target="${1:-}"
     if [[ -z "$target" ]]; then target=$(yaml_tool log-acquis-file "$CS_DIR") || return 1; fi
@@ -497,172 +395,6 @@ labels:
   type: syslog
 EOF
     log_info "已配置常见日志路径: ${target}；请用 cscli metrics 核实实际采集。"
-}
-
-# The observation ledger is deliberately retained. Require explicit service
-# shutdown before removing the core that consumes its published events.
-v2bx_purge_preflight() {
-    local service info line loaded active enabled
-    for service in crowdsec-v2bx-alerts crowdsec-v2bx-observer; do
-        loaded='' active='' enabled=''
-        info=$(systemctl show --property=LoadState --property=ActiveState --property=UnitFileState "$service.service") || {
-            log_err "无法读取 ${service} 状态，未卸载核心。"; return 1;
-        }
-        while IFS= read -r line; do
-            case "$line" in
-                LoadState=*) loaded=${line#LoadState=} ;;
-                ActiveState=*) active=${line#ActiveState=} ;;
-                UnitFileState=*) enabled=${line#UnitFileState=} ;;
-            esac
-        done <<< "$info"
-        if [[ "$loaded" == not-found && "$active" == inactive && -z "$enabled" &&
-            ! -e "/etc/systemd/system/$service.service" && ! -L "/etc/systemd/system/$service.service" ]]; then continue; fi
-        if [[ "$loaded" == loaded && ( "$active" == inactive || "$active" == failed ) && "$enabled" == disabled ]]; then continue; fi
-        log_err "${service} 尚未停用或状态无法确认；请先 --disable-v2bx-alerts，再 --disable-v2bx-observer，随后重试卸载。"
-        return 1
-    done
-}
-
-audit_crowdsec_residuals() {
-    local found=false path service
-    log_info '残留检查（只读，不自动清理）：'
-    for path in "$CS_DIR" /var/lib/crowdsec "$WEBUI_DIR" "$CRON_FILE" "$MAINTENANCE_RUNTIME" \
-        /usr/local/lib/crowdsec-v2bx-observer /var/lib/crowdsec-v2bx-observer \
-        /usr/local/lib/crowdsec-v2bx-alerts /var/lib/crowdsec-v2bx-alerts \
-        /etc/systemd/system/crowdsec-v2bx-observer.service /etc/systemd/system/crowdsec-v2bx-alerts.service; do
-        if [[ -e "$path" ]]; then printf '存在: %s\n' "$path"; found=true; fi
-    done
-    for service in crowdsec crowdsec-firewall-bouncer crowdsec-v2bx-alerts crowdsec-v2bx-observer; do
-        if systemctl is-active --quiet "$service" 2>/dev/null; then printf '服务活跃: %s\n' "$service"; found=true; fi
-    done
-    if command -v pgrep >/dev/null 2>&1; then
-        pgrep -a -x crowdsec && found=true
-        pgrep -a -x crowdsec-firewall-bouncer && found=true
-    fi
-    if command -v cscli >/dev/null 2>&1; then log_info 'cscli 仍在 PATH 中。'; found=true; fi
-    if command -v docker >/dev/null 2>&1; then docker ps -a --filter 'name=^/crowdsec-web-ui$' --format '{{.Names}} {{.Status}}'; fi
-    local firewall_result
-    firewall_status; firewall_result=$?
-    [[ "$firewall_result" == 0 ]] && found=true
-    [[ "$firewall_result" == 2 ]] && return 2
-    if [[ "$found" == true ]]; then log_warn '检测到安装组件或残留；需要卸载时请选择明确的卸载入口。'; return 1; fi
-    log_info '上述检查未发现残留；自定义服务、规则和软件源需按实际部署另行核验。'
-}
-
-deep_purge_residuals() {
-    confirm '永久删除 CrowdSec 核心、数据、Bouncer 与本工具 WebUI？' || return 0
-    require_commands systemctl python3 || return 1
-    case "$OS_ID" in
-        debian|ubuntu) require_commands dpkg-query apt-get || return 1 ;;
-        centos|rhel|almalinux|rocky|fedora)
-            require_commands rpm || return 1
-            command -v dnf >/dev/null 2>&1 || require_commands yum || return 1 ;;
-        *) log_err '未知系统，未停止服务或修改安装。'; return 1 ;;
-    esac
-    require_yaml || return 1
-    local firewall_result FIREWALL_SPEC_CACHE
-    FIREWALL_SPEC_CACHE=$(python3 "${SCRIPT_DIR}/lib/crowdsec_safety.py" firewall-spec "${CS_DIR}/bouncers/crowdsec-firewall-bouncer.yaml") || return 1
-    firewall_status >/dev/null 2>&1; firewall_result=$?
-    if [[ "$firewall_result" == 2 ]]; then log_err '无法确定防火墙状态，停止卸载。'; return 1; fi
-    local real_ip_installs
-    real_ip_installs=$(real_ip_tool list "$REALIP_STATE") || return 1
-    if [[ -n "$real_ip_installs" ]]; then
-        log_err '仍有本工具的真实 IP 配置；请先 --restore-real-ip（Docker）或 --restore-host-real-ip（宿主机）撤销网站配置，再卸载核心。'
-        return 1
-    fi
-    local native_installs
-    native_installs=$(web_tool list "$WEB_INSTALLS") || return 1
-    if [[ -n "$native_installs" ]]; then
-        log_err '仍有本工具的原生 Web Bouncer 安装/待清理记录；请先 --remove-web-bouncer 恢复网站配置，再卸载核心。'
-        return 1
-    fi
-    if [[ -f "$APPSEC_DOCKER_LINKS" ]]; then
-        log_err '仍有本工具记录的容器 Web Bouncer 接入。请先停用 AppSec 接入并移除容器内 Web Bouncer，再卸载核心。'
-        return 1
-    fi
-    local web_config
-    for web_config in "${CS_DIR}/bouncers/crowdsec-nginx-bouncer.conf" "${CS_DIR}/bouncers/crowdsec-openresty-bouncer.conf"; do
-        if [[ -f "$web_config" ]]; then
-            log_err "仍有 Web Bouncer 集成 ${web_config}。请先按上游文档移除 Nginx/OpenResty 集成并验证网站，再卸载核心。"
-            return 1
-        fi
-    done
-    v2bx_purge_preflight || return 1
-    local packages=() package package_status query_status
-    case "$OS_ID" in
-        debian|ubuntu)
-            for package in crowdsec crowdsec-firewall-bouncer crowdsec-firewall-bouncer-nftables crowdsec-firewall-bouncer-iptables; do
-                package_status=$(dpkg-query -W -f='${Status}' "$package" 2>/dev/null); query_status=$?
-                [[ "$query_status" -le 1 ]] || { log_err '软件包查询失败，未停止服务。'; return 1; }
-                [[ "$package_status" == 'install ok installed' ]] && packages+=("$package")
-            done ;;
-        *)
-            for package in crowdsec crowdsec-firewall-bouncer crowdsec-firewall-bouncer-nftables crowdsec-firewall-bouncer-iptables; do
-                rpm -q "$package" >/dev/null 2>&1; query_status=$?
-                [[ "$query_status" -le 1 ]] || { log_err '软件包查询失败，未停止服务。'; return 1; }
-                [[ "$query_status" == 0 ]] && packages+=("$package")
-            done ;;
-    esac
-    for package in "${packages[@]}"; do
-        if [[ "$package" == crowdsec-firewall-bouncer* && ! -s "${CS_DIR}/bouncers/crowdsec-firewall-bouncer.yaml" && ! -s "${CS_DIR}/bouncers/crowdsec-firewall-bouncer.yaml.local" ]]; then
-            log_err 'Bouncer 软件包存在但配置不可读取，无法核对自定义防火墙资源；未停止服务。'
-            return 1
-        fi
-    done
-    purge_smart_notifications || return 1
-    purge_custom_bot || return 1
-    local service
-    for service in crowdsec-firewall-bouncer crowdsec; do
-        if systemctl is-active --quiet "$service" 2>/dev/null; then systemctl stop "$service" || return 1; fi
-        systemctl disable "$service" 2>/dev/null || true
-    done
-    # Never use pkill -f: it can match this script and unrelated maintenance processes.
-    if webui_owned && command -v docker >/dev/null 2>&1 && docker container inspect crowdsec-web-ui >/dev/null 2>&1; then
-        docker rm -f crowdsec-web-ui || return 1
-    fi
-    # Read custom table names while package-owned configuration still exists.
-    firewall_status >/dev/null 2>&1; firewall_result=$?
-    if [[ "$firewall_result" != 1 ]]; then
-        log_err '服务停止后仍有防火墙资源。请根据 Bouncer 配置人工释放；未删除软件包、配置或数据。'
-        return 1
-    fi
-    if ((${#packages[@]})); then
-        case "$OS_ID" in
-            debian|ubuntu) apt-get purge -y "${packages[@]}" || return 1 ;;
-            *) if command -v dnf >/dev/null 2>&1; then dnf remove -y "${packages[@]}" || return 1; else yum remove -y "${packages[@]}" || return 1; fi ;;
-        esac
-    fi
-    # The official service removes managed chains on shutdown; verify before deleting data.
-    firewall_status >/dev/null 2>&1; firewall_result=$?
-    if [[ "$firewall_result" != 1 ]]; then
-        log_err '默认防火墙资源仍存在。请根据原 Bouncer 配置人工释放，配置和数据已保留。'
-        return 1
-    fi
-    rm -rf -- "$CS_DIR" /var/lib/crowdsec || return 1
-    if webui_owned; then rm -rf -- "$WEBUI_DIR" || return 1; fi
-    rm -f -- "$CRON_FILE" || return 1
-    if [[ -f "${MAINTENANCE_RUNTIME}/.crowdsec-1key-managed" ]]; then rm -rf -- "$MAINTENANCE_RUNTIME" || return 1; fi
-    if [[ -f "$HUB_RUNNER_DIR/.crowdsec-1key-owned" ]]; then rm -rf -- "$HUB_RUNNER_DIR" || return 1; fi
-    systemctl daemon-reload || return 1
-    log_succ '已卸载检测到的软件包并清理数据。备份、系统日志和软件源保留供恢复/排查。'
-    log_info '若已注册 Console，请在控制台移除离线实例。'
-}
-
-uninstall_crowdsec_all() { deep_purge_residuals; }
-
-manage_uninstall_center() {
-    local choice
-    while true; do
-        printf '\n卸载与清理\n1. 卸载 CrowdSec 并清理本工具数据（需要确认）\n2. 检查是否有残留\n保留备份、系统日志和软件源；网站接入须先撤销，恢复步骤见 README。\n0. 返回\n'
-        prompt choice '请选择 [0-2]: ' || return 0
-        case "$choice" in
-            1) uninstall_crowdsec_all ;;
-            2) audit_crowdsec_residuals ;;
-            0) return 0 ;;
-            *) log_warn '无效选项。'; continue ;;
-        esac
-        pause
-    done
 }
 
 show_help() {
