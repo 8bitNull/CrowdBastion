@@ -2,7 +2,7 @@
 
 > **文档定位**：本文件是 CrowdBastion 唯一的主线开发计划文档，集中记录当前阶段、待办、阻断项与决策点。计划不等于已交付：某项是否完成以对应验收报告、现场证据和关闭条件为准。
 >
-> **基线提交**：`1d909fe`（2026-12-22，本地 `main`；相对 `origin/main` 领先 16 个提交，未推送）。
+> **基线提交**：起草基线 `1d909fe`（2026-12-22），整理合入提交 `b066fed`（2026-12-27，本地 `main`，尚未推送）。
 > **生成／更新日期**：2026-12-27。
 > **与历史报告的关系**：本文件只引用、不复制 [验收索引](audit/README.md) 与 [验证记录](verification.md) 中的历史报告正文；历史结论保留各自日期、版本、环境与覆盖边界，后续变化以新报告和本路线图状态为准。验收报告新增后应归档到 `docs/audit/` 并同步索引，再更新本文件状态。
 
@@ -19,7 +19,7 @@
 
 | 线路 | 目标 | 当前状态 | 入口 |
 | --- | --- | --- | --- |
-| A. A-02 现场验收 | 在指定 VPS／公网业务入口关闭 A-02 的 11 项现场验收 | 未关闭（10 项部分／未关闭，1 项已知阻断） | [A-02 现场验收清单](audit/acceptance-checklist.md) |
+| A. A-02 现场验收 | 在指定 VPS／公网业务入口关闭 A-02 的 11 项现场验收 | 未关闭（8 项部分、2 项未关闭、1 项已知阻断） | [A-02 现场验收清单](audit/acceptance-checklist.md) |
 | B. 工程化与发布门禁 | 固定版本回归门禁、文档检查与本地交付流程 | 进行中（CI full 真门禁已完成，推送与发布待决策） | [CI 工作流](../.github/workflows/ci.yml)、[测试入口](../tests/README.md) |
 | C. V2bX 仅观察 | 诊断、离线日志投影、持久观察与仅观察告警；不生产部署 | 进行中（仓库能力已完成，生产试点未关闭） | [V2bX 指南](v2bx-guide.md)、[部署验收](v2bx-deployment-acceptance.md) |
 | D. 维护阶段边界 | 只修缺陷与已支持环境兼容，不扩展部署体系 | 进行中（持续约束） | [维护边界](optimization-boundary.md) |
@@ -41,25 +41,25 @@ A-01「真实内核／容器链路验收条件不足」已关闭，证据见 [20
 | A-02-07 | 官方 Console 注册同步（如适用） | 未关闭（待节点用途决定是否适用） | 若需要 Console，当前版本完成注册并被 Console 接受、`cscli console status` 一致、决策／告警同步且错误 key 与离线处理不破坏现有身份；若不使用，在验收记录标记“不适用”并写明原因 | [清单 A-02-07](audit/acceptance-checklist.md#a-02-07-官方-console-注册同步如适用)；历史线索：[2026-11-02 VPS 216 只读复查](audit/2026-11-02-vps216-readonly.md) | 由节点用途决定执行注册验收或记录“不适用” |
 | A-02-08 | 真实 LAPI 中心同步 | 未关闭（部分） | 真实中心与真实节点（不同主机／网络）间完成独立 Bouncer 接入；中心增删续封决策同步到节点内核；断连期间按本地到期处理、恢复后重新同步；重启后保持认证；错误密钥拒绝与密钥轮换可核对 | [清单 A-02-08](audit/acceptance-checklist.md#a-02-08-真实-lapi-中心同步)；历史隔离证据：[2026-10-12 远端 LAPI 与 Bouncer-only 实际验收](audit/2026-10-12-remote-bouncer-validation.md) | 在指定真实中心与节点间执行跨主机 LAPI 同步、断连恢复与重启验收 |
 | A-02-09 | ARM64 默认启动（已知超时阻断） | 未关闭（已知阻断） | 原生 ARM64 测试环境使用当前默认安装与默认 systemd 配置完成重启自启：启动前检查在默认 `TimeoutStartSec` 内完成，核心与 Bouncer active/enabled，LAPI 认证与决策增删同步通过；不得用诊断性 `TimeoutStartSec=300` drop-in 或修改默认超时掩盖 | [清单 A-02-09](audit/acceptance-checklist.md#a-02-09-arm64-默认启动已知超时)；历史证据：[2026-10-12 ARM64 后续诊断](audit/2026-10-12-arm64-followup.md)、[2026-10-12 修复进度](audit/2026-10-12-vps-repair-progress.md) | 取得原生 ARM64 环境后记录默认 unit 的启动耗时与余量；无环境前保持阻断，不改默认超时 |
-| A-02-10 | 1 小时／24 小时长时稳定性 | 未关闭（阻断） | 可丢弃测试节点上当前基线分别执行独立的 1 小时和 24 小时连续轮次（各自重新安装、重复安装和三次重启，失败计时不拼接）：四条 loopback 转发路径持续正常、每小时决策增删同步成功、内存与 RSS 趋势稳定、无内核 OOM、观察与退出证据完整 | [清单 A-02-10](audit/acceptance-checklist.md#a-02-10-1-小时24-小时长时稳定性)；历史证据：[2026-10-12 修复进度](audit/2026-10-12-vps-repair-progress.md)、[2026-10-12 Hub 快照内存修复](audit/2026-10-12-hub-blob-memory-repair.md)；工具见 [中转性能测量](relay-benchmark.md) | 安排独立 1 小时与 24 小时轮次并保留完整串口／日志、逐小时同步与退出证据；120 秒短测不授予长测资格 |
+| A-02-10 | 1 小时／24 小时长时稳定性 | 未关闭 | 可丢弃测试节点上当前基线分别执行独立的 1 小时和 24 小时连续轮次（各自重新安装、重复安装和三次重启，失败计时不拼接）：四条 loopback 转发路径持续正常、每小时决策增删同步成功、内存与 RSS 趋势稳定、无内核 OOM、观察与退出证据完整 | [清单 A-02-10](audit/acceptance-checklist.md#a-02-10-1-小时24-小时长时稳定性)；历史证据：[2026-10-12 修复进度](audit/2026-10-12-vps-repair-progress.md)、[2026-10-12 Hub 快照内存修复](audit/2026-10-12-hub-blob-memory-repair.md)；工具见 [中转性能测量](relay-benchmark.md) | 安排独立 1 小时与 24 小时轮次并保留完整串口／日志、逐小时同步与退出证据；120 秒短测不授予长测资格 |
 | A-02-11 | 网络／端口策略真实回滚 | 未关闭（部分） | 测试节点实际应用网络 TCP 默认值事务和／或端口策略事务：暂存后 15 分钟定时回退真实触发并恢复原值，手工 `rollback` 恢复未提交变更，提交后定时器取消且配置持久，外部漂移保留并报告，回滚过程 SSH 不中断且业务允许／阻断对照恢复 | [清单 A-02-11](audit/acceptance-checklist.md#a-02-11-网络端口策略真实回滚)；历史证据：[2026-11-03 VPS 216 TCP 复审](audit/2026-11-03-vps216-tcp-review.md)；说明见 [网络配置](network-configuration.md)、[端口策略](port-policy.md) | 在可丢弃测试节点执行完整 apply／定时回退／手工回滚演练并记录外部客户端与 SSH 对照 |
 
 ## 线路 B：工程化与发布门禁
 
 | 编号 | 任务 | 当前状态 | 关闭条件或验收标准 | 证据或入口文档 | 下一步动作 |
 | --- | --- | --- | --- | --- | --- |
-| B-01 | 静态与快速回归 CI 门禁 | 已完成 | `static`（Bash 语法、Python 编译、ShellCheck 默认严重级、空白检查、文档相对链接、审计索引）与 `quick` 回归随 push 到 `main` 或 PR 运行，全部为必需 job | [CI 工作流](../.github/workflows/ci.yml)、[测试入口](../tests/README.md) | 无；保持门禁与固定依赖清单同步 |
-| B-02 | CI `full` 夜间／手动完整门禁 | 已完成 | `full` job 准备 `tests/specialist-deps.json` 全部固定 URL + SHA256 资源（含 Lua Nginx 运行时 9 个 Debian 包），以 `--tier full --require-no-skips` 运行，无 `continue-on-error` | [2026-12-20 专项依赖补全](audit/2026-12-20-specialist-dependency-completion.md)、[CI 工作流](../.github/workflows/ci.yml)、[上游兼容矩阵](upstream-compatibility.md) | 可选：推送 `main` 后在 GitHub Actions 实际触发 `full` 并核对结果；本地非 root 环境不替代 root `full` 门禁 |
+| B-01 | 静态与快速回归 CI 门禁 | 已完成 | `static`（Bash 语法、Python 编译、ShellCheck 默认严重级、空白检查、文档相对链接、审计索引）与 `quick` 回归随 push 到 `main` 或 PR 运行，全部为阻塞 job（无 `continue-on-error`） | [CI 工作流](../.github/workflows/ci.yml)、[测试入口](../tests/README.md) | 无；保持门禁与固定依赖清单同步 |
+| B-02 | CI `full` 夜间／手动完整门禁 | 进行中（配置完成，待实际触发验证） | `full` job 准备 `tests/specialist-deps.json` 全部固定 URL + SHA256 资源（含 Lua Nginx 运行时 9 个 Debian 包），以 `--tier full --require-no-skips` 运行，无 `continue-on-error`；推送或手动触发 GitHub Actions `full` 且 `--require-no-skips` 通过后方可标为已完成（2026-12-20 报告明确未在 CI 实际触发 GitHub Actions，也未执行 `full` 整仓套件） | [2026-12-20 专项依赖补全](audit/2026-12-20-specialist-dependency-completion.md)、[CI 工作流](../.github/workflows/ci.yml)、[上游兼容矩阵](upstream-compatibility.md) | 推送 `main` 或手动触发 GitHub Actions `full`，核对 `--tier full --require-no-skips` 结果后更新本项状态；本地非 root 环境不替代 root `full` 门禁 |
 | B-03 | 文档链接与审计索引检查 | 已完成 | `python3 tools/check-doc-links.py` 与 `python3 tools/check-audit-index.py` 退出 0，并纳入 `static` CI 与回归测试 | [check-doc-links.py](../tools/check-doc-links.py)、[check-audit-index.py](../tools/check-audit-index.py)、[test_doc_links.py](../tests/test_doc_links.py)、[test_audit_index.py](../tests/test_audit_index.py) | 新增文档／报告后运行两条检查并保持索引完整 |
 | B-04 | 本地验证与交付流程 | 已完成 | 改动通过 `tools/verify-change.sh` 静态检查、`quick` 回归与基线对比；Bot 会话经 `accept-merge.sh` 验收后合入本地 `main` | [verify-change.sh](../tools/verify-change.sh)、[测试入口](../tests/README.md) | 按项目惯例继续使用；不放宽断言 |
-| B-05 | 推送本地 `main` 到远端 | 待决策 | 本地 `main` 相对 `origin/main` 领先 16 个提交（基线 `1d909fe`）；推送后远端 CI `static`／`quick` 通过，可选手动触发 `full` 通过 | 仓库 Git 状态；[CI 工作流](../.github/workflows/ci.yml) | 由项目所有者决定是否推送；本路线文档与本地验收不自动推送 |
-| B-06 | `v0.1.0` tag 与 Release 处理 | 待决策 | 当前 `v0.1.0` tag 指向 `72a74fb`（落后基线 79 个提交，未推送远端）；需决定保留原 tag 并补发新 tag，或移动／重建 tag 并创建 GitHub Release，明确 `VERSION` 与 `CHANGELOG.md` 对应关系 | [CHANGELOG.md](../CHANGELOG.md)、`VERSION` | 由项目所有者决定发布版本号、tag 位置与 Release 范围后再执行 |
+| B-05 | 推送本地 `main` 到远端 | 待决策 | 本地 `main` 尚未推送（起草基线 `1d909fe`，整理合入提交 `b066fed`）；推送后远端 CI `static`／`quick` 通过，可选手动触发 `full` 通过 | 仓库 Git 状态；[CI 工作流](../.github/workflows/ci.yml) | 由项目所有者决定是否推送；本路线文档与本地验收不自动推送 |
+| B-06 | `v0.1.0` tag 与 Release 处理 | 待决策 | 当前 `v0.1.0` tag 指向 `72a74fb`，未推远端；需决定保留原 tag 并补发新 tag，或移动／重建 tag 并创建 GitHub Release，明确 `VERSION` 与 `CHANGELOG.md` 对应关系 | [CHANGELOG.md](../CHANGELOG.md)、`VERSION` | 由项目所有者决定发布版本号、tag 位置与 Release 范围后再执行 |
 
 ## 线路 C：V2bX 仅观察
 
 | 编号 | 任务 | 当前状态 | 关闭条件或验收标准 | 证据或入口文档 | 下一步动作 |
 | --- | --- | --- | --- | --- | --- |
-| C-01 | V2bX 只读诊断、离线日志核查、持久观察与仅观察告警能力 | 已完成（仓库交付，隔离验收） | 三内核诊断、日志投影、持久观察采样、未安装规则样板与固定版本实验补丁均有隔离验证证据；仅观察场景 `remediation: false`，不产生决策 | [V2bX 指南](v2bx-guide.md)、[V2bX 部署验收](v2bx-deployment-acceptance.md)、[结构化事件契约](v2bx-structured-events.md)、[2026-10-13 常驻仅观察告警闭环](audit/2026-10-13-v2bx-observation-alerts.md) | 无仓库内待办；新增能力按维护边界评审 |
+| C-01 | V2bX 只读诊断、离线日志核查、持久观察与仅观察告警能力 | 已完成（仓库交付，隔离验收） | 三内核诊断、日志投影、持久观察采样、未安装规则样板与固定版本实验补丁均有隔离验证证据；仅观察场景 `remediation: false`，仅按受管 profiles 与 [V2bX 仅观察规则](../rules/v2bx/README.md) 说明接入时不产生决策；自定义 profiles 忽略 `remediation` 字段仍可能产生决策（见该文件第 16 行提示） | [V2bX 指南](v2bx-guide.md)、[V2bX 部署验收](v2bx-deployment-acceptance.md)、[结构化事件契约](v2bx-structured-events.md)、[2026-10-13 常驻仅观察告警闭环](audit/2026-10-13-v2bx-observation-alerts.md) | 无仓库内待办；新增能力按维护边界评审 |
 | C-02 | V2bX 仅观察生产部署与真实 VPS 验收 | 未关闭 | 按 [V2bX 部署验收](v2bx-deployment-acceptance.md) 在真实落地 VPS 完成诊断、节点与来源路径清单、真实日志核查、维护窗口内仅观察接入与告警闭环；规则样板 `rules/v2bx/` 保持未安装，不启用自动封禁或限速 | [V2bX 部署验收](v2bx-deployment-acceptance.md)、[仅观察规则样板](../rules/v2bx/README.md)、[实验补丁索引](../experimental/README.md)、[V2bX 指南](v2bx-guide.md) | 取得授权测试节点与真实样本后执行试点，新增带日期验收报告 |
 | C-03 | V2bX 自动封禁／连接限速 | 待决策 | 需可靠来源归因、误报与重复采集评估及独立需求；当前仅观察定位不含自动处置 | [维护边界](optimization-boundary.md)、[V2bX 指南](v2bx-guide.md) | 保持待决策；未另立需求前不实现自动处置 |
 
