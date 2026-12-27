@@ -2,8 +2,8 @@
 
 > **文档定位**：本文件是 CrowdBastion 唯一的主线开发计划文档，集中记录当前阶段、待办、阻断项与决策点。计划不等于已交付：某项是否完成以对应验收报告、现场证据和关闭条件为准。
 >
-> **基线提交**：起草基线 `1d909fe`（2026-12-22），整理合入提交 `b066fed`（2026-12-27，本地 `main`，尚未推送）。
-> **生成／更新日期**：2026-12-27。
+> **基线提交**：起草基线 `1d909fe`（2026-12-22），整理合入提交 `b066fed`（2026-12-27），发布提交 `809bbd7`（`v0.1.1`，2026-12-27）。
+> **生成／更新日期**：2026-12-27（发布后）。
 > **与历史报告的关系**：本文件只引用、不复制 [验收索引](audit/README.md) 与 [验证记录](verification.md) 中的历史报告正文；历史结论保留各自日期、版本、环境与覆盖边界，后续变化以新报告和本路线图状态为准。验收报告新增后应归档到 `docs/audit/` 并同步索引，再更新本文件状态。
 
 ## 状态定义
@@ -20,7 +20,7 @@
 | 线路 | 目标 | 当前状态 | 入口 |
 | --- | --- | --- | --- |
 | A. A-02 现场验收 | 在指定 VPS／公网业务入口关闭 A-02 的 11 项现场验收 | 未关闭（8 项部分、2 项未关闭、1 项已知阻断） | [A-02 现场验收清单](audit/acceptance-checklist.md) |
-| B. 工程化与发布门禁 | 固定版本回归门禁、文档检查与本地交付流程 | 进行中（CI full 真门禁已完成，推送与发布待决策） | [CI 工作流](../.github/workflows/ci.yml)、[测试入口](../tests/README.md) |
+| B. 工程化与发布门禁 | 固定版本回归门禁、文档检查与本地交付流程 | 已完成（CI full 已实际验证通过；v0.1.1 已推送并发布） | [CI 工作流](../.github/workflows/ci.yml)、[测试入口](../tests/README.md) |
 | C. V2bX 仅观察 | 诊断、离线日志投影、持久观察与仅观察告警；不生产部署 | 进行中（仓库能力已完成，生产试点未关闭） | [V2bX 指南](v2bx-guide.md)、[部署验收](v2bx-deployment-acceptance.md) |
 | D. 维护阶段边界 | 只修缺陷与已支持环境兼容，不扩展部署体系 | 进行中（持续约束） | [维护边界](optimization-boundary.md) |
 
@@ -49,11 +49,11 @@ A-01「真实内核／容器链路验收条件不足」已关闭，证据见 [20
 | 编号 | 任务 | 当前状态 | 关闭条件或验收标准 | 证据或入口文档 | 下一步动作 |
 | --- | --- | --- | --- | --- | --- |
 | B-01 | 静态与快速回归 CI 门禁 | 已完成 | `static`（Bash 语法、Python 编译、ShellCheck 默认严重级、空白检查、文档相对链接、审计索引）与 `quick` 回归随 push 到 `main` 或 PR 运行，全部为阻塞 job（无 `continue-on-error`） | [CI 工作流](../.github/workflows/ci.yml)、[测试入口](../tests/README.md) | 无；保持门禁与固定依赖清单同步 |
-| B-02 | CI `full` 夜间／手动完整门禁 | 进行中（配置完成，待实际触发验证） | `full` job 准备 `tests/specialist-deps.json` 全部固定 URL + SHA256 资源（含 Lua Nginx 运行时 9 个 Debian 包），以 `--tier full --require-no-skips` 运行，无 `continue-on-error`；推送或手动触发 GitHub Actions `full` 且 `--require-no-skips` 通过后方可标为已完成（2026-12-20 报告明确未在 CI 实际触发 GitHub Actions，也未执行 `full` 整仓套件） | [2026-12-20 专项依赖补全](audit/2026-12-20-specialist-dependency-completion.md)、[CI 工作流](../.github/workflows/ci.yml)、[上游兼容矩阵](upstream-compatibility.md) | 推送 `main` 或手动触发 GitHub Actions `full`，核对 `--tier full --require-no-skips` 结果后更新本项状态；本地非 root 环境不替代 root `full` 门禁 |
+| B-02 | CI `full` 夜间／手动完整门禁 | 已完成 | `full` job 准备 `tests/specialist-deps.json` 全部固定 URL + SHA256 资源（含 Lua Nginx 运行时 9 个 Debian 包），以 `--tier full --require-no-skips` 运行，无 `continue-on-error`；2026-12-27 GitHub Actions run 52123700739 以 `--tier full --require-no-skips` 实跑成功（2026-12-20 报告时尚未在 CI 实际触发，现已有实际通过记录） | [GitHub Actions run 52123700739](https://github.com/8bitNull/CrowdBastion/actions/runs/52123700739)、[2026-12-20 专项依赖补全](audit/2026-12-20-specialist-dependency-completion.md)、[CI 工作流](../.github/workflows/ci.yml)、[上游兼容矩阵](upstream-compatibility.md) | 无；2026-12-27 GitHub Actions run 52123700739 以 `--tier full --require-no-skips` 实跑成功，保持门禁与固定依赖清单同步 |
 | B-03 | 文档链接与审计索引检查 | 已完成 | `python3 tools/check-doc-links.py` 与 `python3 tools/check-audit-index.py` 退出 0，并纳入 `static` CI 与回归测试 | [check-doc-links.py](../tools/check-doc-links.py)、[check-audit-index.py](../tools/check-audit-index.py)、[test_doc_links.py](../tests/test_doc_links.py)、[test_audit_index.py](../tests/test_audit_index.py) | 新增文档／报告后运行两条检查并保持索引完整 |
 | B-04 | 本地验证与交付流程 | 已完成 | 改动通过 `tools/verify-change.sh` 静态检查、`quick` 回归与基线对比；Bot 会话经 `accept-merge.sh` 验收后合入本地 `main` | [verify-change.sh](../tools/verify-change.sh)、[测试入口](../tests/README.md) | 按项目惯例继续使用；不放宽断言 |
-| B-05 | 推送本地 `main` 到远端 | 待决策 | 本地 `main` 尚未推送（起草基线 `1d909fe`，整理合入提交 `b066fed`）；推送后远端 CI `static`／`quick` 通过，可选手动触发 `full` 通过 | 仓库 Git 状态；[CI 工作流](../.github/workflows/ci.yml) | 由项目所有者决定是否推送；本路线文档与本地验收不自动推送 |
-| B-06 | `v0.1.0` tag 与 Release 处理 | 待决策 | 当前 `v0.1.0` tag 指向 `72a74fb`，未推远端；需决定保留原 tag 并补发新 tag，或移动／重建 tag 并创建 GitHub Release，明确 `VERSION` 与 `CHANGELOG.md` 对应关系 | [CHANGELOG.md](../CHANGELOG.md)、`VERSION` | 由项目所有者决定发布版本号、tag 位置与 Release 范围后再执行 |
+| B-05 | 推送本地 `main` 到远端 | 已完成 | 2026-12-27 已推送至 `origin/main`（`main=809bbd7`）；远端 CI `static`／`quick` 通过，`full` 已实际验证通过 | [GitHub Actions run 52123700739](https://github.com/8bitNull/CrowdBastion/actions/runs/52123700739)、[CI 工作流](../.github/workflows/ci.yml) | 无；后续改动继续按流程推送并观察远端 CI |
+| B-06 | `v0.1.0` tag 与 Release 处理 | 已完成 | `v0.1.0` tag 保留在 `72a74fb` 未动；2026-12-27 新增 annotated tag `v0.1.1` 指向 `809bbd7` 并推远端，GitHub Release `v0.1.1` 已创建（https://github.com/8bitNull/CrowdBastion/releases/tag/v0.1.1）；`VERSION` 与 `CHANGELOG.md` 已对应 `0.1.1` | [GitHub Release v0.1.1](https://github.com/8bitNull/CrowdBastion/releases/tag/v0.1.1)、[CHANGELOG.md](../CHANGELOG.md)、`VERSION` | 无；后续版本按此流程新增 tag 与 Release，历史 tag 保持不动 |
 
 ## 线路 C：V2bX 仅观察
 
