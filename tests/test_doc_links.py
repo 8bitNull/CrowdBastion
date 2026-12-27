@@ -128,6 +128,64 @@ class DocumentationLinkCheck(unittest.TestCase):
         result = self.run_checker()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_setext_headings_generate_anchors(self):
+        self.write('readme.md',
+                   '[h1](docs/guide.md#setext-one)\n'
+                   '[h2](docs/guide.md#setext-two)\n'
+                   '[inline](docs/guide.md#inline-code-heading)\n')
+        self.write('docs/guide.md',
+                   '# Guide\n\nSetext One\n==========\n\n'
+                   'Setext Two\n----------\n\n'
+                   'Inline `code` Heading\n--------------------\n')
+        result = self.run_checker()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_setext_underline_in_fenced_code_and_non_paragraph_is_ignored(self):
+        self.write('readme.md',
+                   '[fenced](docs/guide.md#fenced-title)\n'
+                   '[rule](docs/guide.md#thematic-break)\n'
+                   '[list](docs/guide.md#list-item)\n'
+                   '[quote](docs/guide.md#quoted-text)\n')
+        self.write('docs/guide.md',
+                   '# Guide\n\n'
+                   '```text\nFenced Title\n------------\n```\n\n'
+                   '---\n\n'
+                   '- List Item\n------------\n\n'
+                   '> Quoted Text\n--------------\n')
+        result = self.run_checker()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        for anchor in ('fenced-title', 'thematic-break', 'list-item', 'quoted-text'):
+            self.assertIn(f'docs/guide.md#{anchor}', result.stderr)
+
+    def test_html_tags_are_stripped_from_heading_slugs(self):
+        self.write('readme.md',
+                   '[code](docs/guide.md#foo-bar)\n'
+                   '[em](docs/guide.md#baz-qux)\n'
+                   '[self](docs/guide.md#linebreak)\n')
+        self.write('docs/guide.md',
+                   '# Guide\n\n'
+                   '## Foo <code>bar</code>\n\n'
+                   '## <em>Baz</em> qux\n\n'
+                   '## Line<br/>Break\n')
+        result = self.run_checker()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_non_tag_angle_brackets_are_not_stripped(self):
+        module = load_module()
+        self.assertEqual(module.slugify('a < b and c > d'), 'a--b-and-c--d')
+        self.assertEqual(module.slugify('x <code>y</code> z'), 'x-y-z')
+
+    def test_duplicate_heading_suffixes_follow_github_order(self):
+        module = load_module()
+        self.assertEqual(
+            module.heading_slugs('## A\n## A\n## A-1\n'),
+            {'a', 'a-1', 'a-1-1'},
+        )
+        self.assertEqual(
+            module.heading_slugs('## A\n## A-1\n## A\n'),
+            {'a', 'a-1', 'a-2'},
+        )
+
     def test_inline_code_is_masked_but_links_on_same_line_remain_checked(self):
         module = load_module()
         targets = [target for _, target in module.extract_targets(
