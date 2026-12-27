@@ -87,10 +87,6 @@ PATH_CONSTANT_LINES = (
 )
 
 
-def definitions(text):
-    return set(re.findall(r'^([A-Za-z_][A-Za-z0-9_]*)\(\) \{', text, re.M))
-
-
 def all_definitions(text):
     return set(re.findall(r'^([A-Za-z_][A-Za-z0-9_]*)\(\) [({]', text, re.M))
 
