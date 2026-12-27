@@ -7,10 +7,14 @@ Markdown inline links/images, reference-style link definitions and HTML
 document (``/-rooted`` targets resolve from the repository root). Queries
 (``?x=1``) are stripped before checking. For Markdown targets, fragments
 (``path.md#anchor`` and same-document ``#anchor``) are also checked against the
-GitHub-style heading slugs of the target document: ASCII lowercased, inline
-Markdown markup stripped, punctuation removed (Chinese, letters, digits,
-spaces, hyphens and underscores kept), spaces converted to ``-``, and duplicate
-headings suffixed ``-1``, ``-2`` and so on.
+GitHub-style heading slugs of the target document: ATX and Setext headings are
+recognized (Setext underlines ``===``/``---`` count only after a plain paragraph
+line, not inside fenced code blocks, lists, block quotes or tables), inline
+Markdown markup and HTML tags are stripped while keeping tag text, text is
+ASCII lowercased, punctuation removed (Chinese, letters, digits, spaces,
+hyphens and underscores kept), spaces converted to ``-``, and duplicate
+headings suffixed ``-1``, ``-2`` and so on (``A``/``A``/``A-1`` yields ``a``,
+``a-1``, ``a-1-1``; ``A``/``A-1``/``A`` yields ``a``, ``a-1``, ``a-2``).
 
 Ignored targets:
 
@@ -46,6 +50,10 @@ SCHEME = re.compile(r'^[A-Za-z][A-Za-z0-9+.-]*:')
 FENCE = re.compile(r'^[ \t]{0,3}(`{3,}|~{3,})')
 INLINE_CODE = re.compile(r'(`+)([^`\n]*?)\1')
 HEADING = re.compile(r'^[ \t]{0,3}#{1,6}[ \t]+(.+?)[ \t]*#*[ \t]*$')
+SETEXT_UNDERLINE = re.compile(r'^[ \t]{0,3}(=+|-+)[ \t]*$')
+LIST_OR_QUOTE = re.compile(r'^[ \t]{0,3}(?:>|(?:[-+*]|\d+[.)])(?:[ \t]+|$))')
+THEMATIC_BREAK = re.compile(r'^[ \t]{0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$')
+HTML_TAG = re.compile(r'</?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*?)?\s*/?>')
 ASCII_LOWER = str.maketrans('ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')
 LINK_TEXT = re.compile(r'!?\[([^\[\]]*)\]\([^)\n]*\)')
 EMPHASIS_UNDERSCORE = re.compile(r'(?<!\w)_+|_+(?!\w)')
@@ -54,10 +62,11 @@ UNWANTED = re.compile(r'[^\w\s-]', re.UNICODE)
 Problem = namedtuple('Problem', 'document line target')
 
 
-def mask_code(text):
-    """Blank fenced code blocks and inline code spans while preserving offsets."""
+def _mask_code_lines(text):
+    """Return per-line masked text and whether each line is inside a fence."""
     lines = text.splitlines(keepends=True)
     masked = []
+    fenced = []
     fence = None
     for line in lines:
         match = FENCE.match(line)
@@ -65,12 +74,21 @@ def mask_code(text):
             if match and match.group(1)[0] == fence[0] and len(match.group(1)) >= len(fence):
                 fence = None
             masked.append(re.sub(r'[^\n]', ' ', line))
+            fenced.append(True)
             continue
         if match:
             fence = match.group(1)
             masked.append(re.sub(r'[^\n]', ' ', line))
+            fenced.append(True)
             continue
         masked.append(INLINE_CODE.sub(lambda m: ' ' * len(m.group(0)), line))
+        fenced.append(False)
+    return masked, fenced
+
+
+def mask_code(text):
+    """Blank fenced code blocks and inline code spans while preserving offsets."""
+    masked, _ = _mask_code_lines(text)
     return ''.join(masked)
 
 
@@ -81,6 +99,7 @@ def is_external(target):
 def slugify(text):
     """Return a GitHub-style heading slug for one heading's text."""
     value = LINK_TEXT.sub(lambda m: m.group(1), text)
+    value = HTML_TAG.sub('', value)
     value = value.replace('`', '')
     value = EMPHASIS_UNDERSCORE.sub('', value)
     value = value.translate(ASCII_LOWER)
@@ -89,30 +108,62 @@ def slugify(text):
     return value
 
 
+def _is_setext_paragraph(original, masked):
+    """Return True when a line can be the text of a Setext heading."""
+    if not original.strip():
+        return False
+    if masked.startswith('    ') or masked.startswith('\t'):
+        return False
+    stripped = masked.strip()
+    if not stripped:
+        return False
+    if HEADING.match(masked) or SETEXT_UNDERLINE.match(masked):
+        return False
+    if THEMATIC_BREAK.match(masked) or LIST_OR_QUOTE.match(masked):
+        return False
+    if stripped.startswith('|'):
+        return False
+    return True
+
+
 def heading_slugs(text):
-    """Collect unique GitHub-style anchor slugs for ATX headings in text."""
-    masked = mask_code(text)
+    """Collect unique GitHub-style anchor slugs for ATX and Setext headings."""
+    masked, fenced = _mask_code_lines(text)
+    masked_text = ''.join(masked)
     original_lines = text.splitlines()
-    masked_lines = masked.splitlines()
+    masked_lines = masked_text.splitlines()
     slugs = set()
     counters = {}
-    for original, masked_line in zip(original_lines, masked_lines):
+    index = 0
+    while index < len(original_lines):
+        original = original_lines[index]
+        masked_line = masked_lines[index]
+        heading_text = None
+        consumed = 1
         match = HEADING.match(masked_line)
-        if not match:
-            continue
-        original_match = HEADING.match(original)
-        heading_text = original_match.group(1) if original_match else match.group(1)
-        base = slugify(heading_text)
-        slug = base
-        if slug in slugs:
-            number = counters.get(base, 1)
-            while f'{base}-{number}' in slugs:
-                number += 1
-            slug = f'{base}-{number}'
-            counters[base] = number + 1
-        else:
-            counters.setdefault(base, 1)
-        slugs.add(slug)
+        if match and not fenced[index]:
+            original_match = HEADING.match(original)
+            heading_text = original_match.group(1) if original_match else match.group(1)
+        elif (index + 1 < len(original_lines)
+              and not fenced[index]
+              and not fenced[index + 1]
+              and SETEXT_UNDERLINE.match(masked_lines[index + 1])
+              and _is_setext_paragraph(original, masked_line)):
+            heading_text = original.strip()
+            consumed = 2
+        if heading_text is not None:
+            base = slugify(heading_text)
+            slug = base
+            if slug in slugs:
+                number = counters.get(base, 1)
+                while f'{base}-{number}' in slugs:
+                    number += 1
+                slug = f'{base}-{number}'
+                counters[base] = number + 1
+            else:
+                counters.setdefault(base, 1)
+            slugs.add(slug)
+        index += consumed
     return slugs
 
 
