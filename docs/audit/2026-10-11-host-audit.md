@@ -106,7 +106,7 @@ python3 tests/verify_adapters.py /path/to/crowdsec-v1.8.1 \
   --bridge-image <already-cached-Lua-compatible-image> --allow-test-bridge
 ```
 
-最终优化边界已落地为 [optimization-boundary.md](optimization-boundary.md)：支持范围按实际能力而非品牌确定，自动修改限于可核对的受管理配置，真实 IP 信任需明确授权与证据，防护验证按实际入口分层完成。后续进入缺陷/兼容维护，不承诺任意环境零 bug，也不扩展为面板或网站架构管理器。
+最终优化边界已落地为 [optimization-boundary.md](../optimization-boundary.md)：支持范围按实际能力而非品牌确定，自动修改限于可核对的受管理配置，真实 IP 信任需明确授权与证据，防护验证按实际入口分层完成。后续进入缺陷/兼容维护，不承诺任意环境零 bug，也不扩展为面板或网站架构管理器。
 
 本轮最终完整自动回归 **241 项通过**；Bash 语法、Python 编译、ShellCheck（排除已说明的 trap/可选参数静态误报）与 `git diff --check` 通过。真实原 WAF 集成、real-IP 继承测试和四种适配布局的 HTTP/IP/AppSec 集成均通过。已同步每天 03:30 的稳定维护副本，源码与副本哈希一致。本机复查仍为 13 个采集文件、0 重复、0 待补齐，四站 IP 证明有效，WebUI healthy，核心 PID 2554128 保持不变。健康检查返回 2，仅保留生产公网攻击阻断尚未逐入口验证的事实；QA 标签容器/网络和测试 INPUT 规则无残留。
 
