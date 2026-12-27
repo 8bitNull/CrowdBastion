@@ -37,6 +37,8 @@
 
 ## 验收、历史与计划
 
+主线开发计划、待办、阻断项与待决策事项统一见 [开发路线图](development-roadmap.md)；本页与各验收报告只作为索引和历史证据，不另维护计划状态。
+
 2026-11-07 [功能回归与阻断项](audit/2026-11-07-functional-regression.md)记录收敛前的 1,828 项回归；[真实内核与 Docker 链路验收](audit/2026-11-07-kernel-docker-validation.md)记录后续 nftables／iptables 各 12 项、Docker 相关 8 项及重启后的续封与自然到期复验。新增验证工具后的完整回归为 1,846 项严格零跳过通过；指定 VPS／公网业务闭环仍待验收，现场验收模板见 [A-02 现场验收清单](audit/acceptance-checklist.md)。
 
 2026-11-04 [智能首页与任务流程交付](audit/2026-11-04-intelligent-user-flow.md)记录新首页、业务目标、推荐与续办；[循环复审记录](audit/2026-11-04-intelligent-flow-review.md)汇总六轮修复及完整回归边界。
@@ -51,7 +53,7 @@
 
 最近的 V2bX [混合入口实验](audit/2026-10-13-v2bx-mixed-ingress.md)已取得基础组合的双账号、IPv4/IPv6 和 TCP/UDP 应用载荷证据；生产观察仍未部署。历史报告记录当时的版本、配置与检测缺口，后续变化以对应新报告为准。
 
-实施计划位于本地 `superpowers/plans/`，设计位于本地 `superpowers/specs/`，不随远程仓库分发。已交付能力与使用顺序以当前指南为准，旧计划不代表功能已交付。
+原实施计划与设计曾位于本地 `superpowers/plans/`、`superpowers/specs/`，已于 2026-11-04 取消跟踪，仅在 git 历史中保留，不随远程仓库分发；当前主线计划以 [开发路线图](development-roadmap.md) 为准。已交付能力与使用顺序以当前指南为准，旧计划不代表功能已交付。
 
 ## 仓库结构
 
