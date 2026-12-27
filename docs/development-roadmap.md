@@ -59,7 +59,7 @@ A-01「真实内核／容器链路验收条件不足」已关闭，证据见 [20
 
 | 编号 | 任务 | 当前状态 | 关闭条件或验收标准 | 证据或入口文档 | 下一步动作 |
 | --- | --- | --- | --- | --- | --- |
-| C-01 | V2bX 只读诊断、离线日志核查、持久观察与仅观察告警能力 | 已完成（仓库交付，隔离验收） | 三内核诊断、日志投影、持久观察采样、未安装规则样板与固定版本实验补丁均有隔离验证证据；仅观察场景 `remediation: false`，仅按受管 profiles 与 [V2bX 仅观察规则](../rules/v2bx/README.md) 说明接入时不产生决策；自定义 profiles 忽略 `remediation` 字段仍可能产生决策（见该文件第 16 行提示） | [V2bX 指南](v2bx-guide.md)、[V2bX 部署验收](v2bx-deployment-acceptance.md)、[结构化事件契约](v2bx-structured-events.md)、[2026-10-13 常驻仅观察告警闭环](audit/2026-10-13-v2bx-observation-alerts.md) | 无仓库内待办；新增能力按维护边界评审 |
+| C-01 | V2bX 只读诊断、离线日志核查、持久观察与仅观察告警能力 | 已完成（仓库交付，隔离验收） | 三内核诊断、日志投影、持久观察采样、未安装规则样板与固定版本实验补丁均有隔离验证证据；仅观察场景 `remediation: false`，仅按受管 profiles 与 [V2bX 仅观察规则](../rules/v2bx/README.md) 说明接入时不产生决策；自定义 profiles 忽略 `remediation` 字段仍可能产生决策（见 [V2bX 仅观察规则](../rules/v2bx/README.md) 中 `remediation: false` 的说明） | [V2bX 指南](v2bx-guide.md)、[V2bX 部署验收](v2bx-deployment-acceptance.md)、[结构化事件契约](v2bx-structured-events.md)、[2026-10-13 常驻仅观察告警闭环](audit/2026-10-13-v2bx-observation-alerts.md) | 无仓库内待办；新增能力按维护边界评审 |
 | C-02 | V2bX 仅观察生产部署与真实 VPS 验收 | 未关闭 | 按 [V2bX 部署验收](v2bx-deployment-acceptance.md) 在真实落地 VPS 完成诊断、节点与来源路径清单、真实日志核查、维护窗口内仅观察接入与告警闭环；规则样板 `rules/v2bx/` 保持未安装，不启用自动封禁或限速 | [V2bX 部署验收](v2bx-deployment-acceptance.md)、[仅观察规则样板](../rules/v2bx/README.md)、[实验补丁索引](../experimental/README.md)、[V2bX 指南](v2bx-guide.md) | 取得授权测试节点与真实样本后执行试点，新增带日期验收报告 |
 | C-03 | V2bX 自动封禁／连接限速 | 待决策 | 需可靠来源归因、误报与重复采集评估及独立需求；当前仅观察定位不含自动处置 | [维护边界](optimization-boundary.md)、[V2bX 指南](v2bx-guide.md) | 保持待决策；未另立需求前不实现自动处置 |
 
