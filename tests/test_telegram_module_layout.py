@@ -14,10 +14,6 @@ FUNCTIONS = (
 SOURCE_LINE = 'source "${SCRIPT_DIR}/lib/telegram.sh"'
 
 
-def definitions(text):
-    return set(re.findall(r'^([A-Za-z_][A-Za-z0-9_]*)\(\) \{', text, re.M))
-
-
 def all_definitions(text):
     return set(re.findall(r'^([A-Za-z_][A-Za-z0-9_]*)\(\) [({]', text, re.M))
 
