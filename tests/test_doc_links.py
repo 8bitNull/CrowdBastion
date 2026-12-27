@@ -23,7 +23,7 @@ class DocumentationLinkCheck(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
         (self.root / 'docs').mkdir()
-        (self.root / 'docs' / 'guide.md').write_text('# Guide\n', encoding='utf-8')
+        (self.root / 'docs' / 'guide.md').write_text('# Guide\n\n## Part\n', encoding='utf-8')
         (self.root / 'docs' / 'image.png').write_bytes(b'png')
 
     def write(self, relative, text):
@@ -39,11 +39,12 @@ class DocumentationLinkCheck(unittest.TestCase):
         self.write('readme.md',
                    '[guide](docs/guide.md)\n![image](docs/image.png "title")\n'
                    '<a href="docs/guide.md#part">html</a>\n'
-                   '[anchor](#part)\n')
+                   '[anchor](#part)\n\n## Part\n')
         self.write('SECURITY.md', '[guide](docs/guide.md?view=1)\n')
         self.write('docs/guide.md',
                    '[readme](../readme.md)\n[section](guide.md#part)\n'
-                   '[rooted](/docs/image.png)\n[ref][r]\n\n[r]: ../SECURITY.md\n')
+                   '[rooted](/docs/image.png)\n[ref][r]\n\n[r]: ../SECURITY.md\n'
+                   '\n## Part\n')
         result = self.run_checker()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('3 files', result.stdout)
@@ -64,6 +65,7 @@ class DocumentationLinkCheck(unittest.TestCase):
                    '[web](https://example.com/x) [http](http://example.com) '
                    '[mail](mailto:test@example.com) [tel](tel:+100) '
                    '[proto](//example.com/x) [anchor](#section)\n'
+                   '## Section\n'
                    '[tmp](/tmp/missing.json) [tmp2](../../tmp/missing)\n'
                    '[private](../private-audit/missing.txt) '
                    '[files](private-audit/local-files.json)\n'
@@ -78,13 +80,53 @@ class DocumentationLinkCheck(unittest.TestCase):
         result = subprocess.run([sys.executable, str(SCRIPT)], cwd=ROOT,
                                 text=True, capture_output=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn('no missing relative targets', result.stdout)
+        self.assertIn('no missing relative targets or anchors', result.stdout)
         names = [path.relative_to(ROOT).as_posix()
                  for path in load_module().iter_documents(ROOT)]
         self.assertIn('readme.md', names)
         self.assertIn('SECURITY.md', names)
         self.assertIn('docs/README.md', names)
         self.assertTrue(all(not name.startswith('docs/superpowers/') for name in names))
+
+    def test_valid_chinese_and_duplicate_anchors_pass(self):
+        self.write('readme.md',
+                   '[a](docs/guide.md#防火墙后端与续封检查)\n'
+                   '[b](docs/guide.md#web-bouncer-与环境适配)\n'
+                   '[c](docs/guide.md#重复标题-1)\n'
+                   '[d](docs/guide.md#重复标题-2)\n'
+                   '[same](#本地标题)\n\n## 本地标题\n')
+        self.write('docs/guide.md',
+                   '# Guide\n\n## 防火墙后端与续封检查\n\n'
+                   '## Web Bouncer 与环境适配\n\n'
+                   '## 重复标题\n\n## 重复标题\n\n## 重复标题\n')
+        result = self.run_checker()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_missing_anchor_fails_with_document_and_line(self):
+        self.write('readme.md',
+                   'Intro\n[bad](docs/guide.md#不存在)\n[bad2](#也不存在)\n')
+        result = self.run_checker()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('readme.md:2: docs/guide.md#不存在', result.stderr)
+        self.assertIn('readme.md:3: #也不存在', result.stderr)
+
+    def test_headings_inside_code_blocks_are_not_anchors(self):
+        self.write('readme.md',
+                   '[fake](docs/guide.md#代码标题)\n'
+                   '```markdown\n## 代码标题\n```\n'
+                   '`## 行内标题`\n')
+        self.write('docs/guide.md',
+                   '# Guide\n\n```markdown\n## 代码标题\n```\n')
+        result = self.run_checker()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('readme.md:1: docs/guide.md#代码标题', result.stderr)
+
+    def test_external_url_with_fragment_is_not_checked(self):
+        self.write('readme.md',
+                   '[web](https://example.com/page#missing-anchor)\n'
+                   '[proto](//example.com/page#missing-anchor)\n')
+        result = self.run_checker()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_inline_code_is_masked_but_links_on_same_line_remain_checked(self):
         module = load_module()

@@ -4,13 +4,18 @@
 Scans ``readme.md``, ``SECURITY.md`` and ``docs/**/*.md``. Validates relative
 Markdown inline links/images, reference-style link definitions and HTML
 ``href``/``src`` attributes by checking that the target exists relative to the
-document (``/-rooted`` targets resolve from the repository root). Fragments
-(``#anchor``) and queries (``?x=1``) are stripped before checking.
+document (``/-rooted`` targets resolve from the repository root). Queries
+(``?x=1``) are stripped before checking. For Markdown targets, fragments
+(``path.md#anchor`` and same-document ``#anchor``) are also checked against the
+GitHub-style heading slugs of the target document: ASCII lowercased, inline
+Markdown markup stripped, punctuation removed (Chinese, letters, digits,
+spaces, hyphens and underscores kept), spaces converted to ``-``, and duplicate
+headings suffixed ``-1``, ``-2`` and so on.
 
 Ignored targets:
 
 * External or non-file schemes (``http:``, ``https:``, ``mailto:``, ``tel:``,
-  protocol-relative ``//...``) and pure ``#anchor`` links.
+  protocol-relative ``//...``) including any fragment they carry.
 * Unpublished local-only locations documented in ``docs/repository-layout.md``:
   paths containing a ``tmp``, ``private-audit``, ``superpowers`` or
   ``local-files.json`` path component (for example ``/tmp/...``,
@@ -21,8 +26,8 @@ Ignored targets:
 Content inside fenced code blocks and inline code spans is not parsed. Only the
 standard library is used and the script is strictly read-only.
 
-Exit status: 0 when every checked target exists, 1 when targets are missing,
-2 on scan or usage errors.
+Exit status: 0 when every checked target and Markdown anchor exists, 1 when
+targets or anchors are missing, 2 on scan or usage errors.
 """
 import argparse
 from collections import namedtuple
@@ -40,6 +45,11 @@ HTML_ATTR = re.compile(r'(?<![\w-])(?:href|src)\s*=\s*(?:"([^"]*)"|\'([^\']*)\')
 SCHEME = re.compile(r'^[A-Za-z][A-Za-z0-9+.-]*:')
 FENCE = re.compile(r'^[ \t]{0,3}(`{3,}|~{3,})')
 INLINE_CODE = re.compile(r'(`+)([^`\n]*?)\1')
+HEADING = re.compile(r'^[ \t]{0,3}#{1,6}[ \t]+(.+?)[ \t]*#*[ \t]*$')
+ASCII_LOWER = str.maketrans('ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')
+LINK_TEXT = re.compile(r'!?\[([^\[\]]*)\]\([^)\n]*\)')
+EMPHASIS_UNDERSCORE = re.compile(r'(?<!\w)_+|_+(?!\w)')
+UNWANTED = re.compile(r'[^\w\s-]', re.UNICODE)
 
 Problem = namedtuple('Problem', 'document line target')
 
@@ -65,7 +75,49 @@ def mask_code(text):
 
 
 def is_external(target):
-    return target.startswith('//') or target.startswith('#') or bool(SCHEME.match(target))
+    return target.startswith('//') or bool(SCHEME.match(target))
+
+
+def slugify(text):
+    """Return a GitHub-style heading slug for one heading's text."""
+    value = LINK_TEXT.sub(lambda m: m.group(1), text)
+    value = value.replace('`', '')
+    value = EMPHASIS_UNDERSCORE.sub('', value)
+    value = value.translate(ASCII_LOWER)
+    value = UNWANTED.sub('', value)
+    value = value.strip().replace(' ', '-')
+    return value
+
+
+def heading_slugs(text):
+    """Collect unique GitHub-style anchor slugs for ATX headings in text."""
+    masked = mask_code(text)
+    original_lines = text.splitlines()
+    masked_lines = masked.splitlines()
+    slugs = set()
+    counters = {}
+    for original, masked_line in zip(original_lines, masked_lines):
+        match = HEADING.match(masked_line)
+        if not match:
+            continue
+        original_match = HEADING.match(original)
+        heading_text = original_match.group(1) if original_match else match.group(1)
+        base = slugify(heading_text)
+        slug = base
+        if slug in slugs:
+            number = counters.get(base, 1)
+            while f'{base}-{number}' in slugs:
+                number += 1
+            slug = f'{base}-{number}'
+            counters[base] = number + 1
+        else:
+            counters.setdefault(base, 1)
+        slugs.add(slug)
+    return slugs
+
+
+def markdown_anchors(path):
+    return heading_slugs(Path(path).read_text(encoding='utf-8'))
 
 
 def is_local_only(target):
@@ -118,25 +170,43 @@ def iter_documents(root):
 
 
 def check(root=ROOT):
-    """Return missing relative targets as Problem(document, line, target)."""
+    """Return missing relative targets and anchors as Problem records."""
     root = Path(root).resolve()
     problems = []
+    anchor_cache = {}
+
+    def anchors_for(path):
+        key = path.resolve()
+        if key not in anchor_cache:
+            anchor_cache[key] = markdown_anchors(key)
+        return anchor_cache[key]
+
     for document in iter_documents(root):
         text = document.read_text(encoding='utf-8')
         relative = document.relative_to(root).as_posix()
         for offset, target in extract_targets(text):
             if is_external(target) or is_local_only(target):
                 continue
-            path_part = unquote(target.split('#', 1)[0].split('?', 1)[0])
+            line = text.count('\n', 0, offset) + 1
+            path_part, _, fragment = target.partition('#')
+            path_part = unquote(path_part.split('?', 1)[0])
+            fragment = unquote(fragment.split('?', 1)[0])
             if not path_part:
+                if not fragment:
+                    continue
+                if fragment not in anchors_for(document):
+                    problems.append(Problem(relative, line, target))
                 continue
             if path_part.startswith('/'):
                 candidate = root / path_part.lstrip('/')
             else:
                 candidate = document.parent / path_part
             if not candidate.exists():
-                line = text.count('\n', 0, offset) + 1
                 problems.append(Problem(relative, line, target))
+                continue
+            if fragment and candidate.suffix.lower() == '.md' and candidate.is_file():
+                if fragment not in anchors_for(candidate):
+                    problems.append(Problem(relative, line, target))
     return problems
 
 
@@ -152,11 +222,11 @@ def main(argv=None):
         print(f'doc link check error: {exc}', file=sys.stderr)
         return 2
     if problems:
-        print(f'Missing relative documentation targets ({len(problems)}):', file=sys.stderr)
+        print(f'Missing relative documentation targets or anchors ({len(problems)}):', file=sys.stderr)
         for item in problems:
             print(f'  {item.document}:{item.line}: {item.target}', file=sys.stderr)
         return 1
-    print(f'Documentation links checked: {documents} files, no missing relative targets.')
+    print(f'Documentation links checked: {documents} files, no missing relative targets or anchors.')
     return 0
 
 
