@@ -18,7 +18,7 @@
 | A-02-04 | 公网 IPv4／IPv6 TCP／UDP 允许与阻断对照 | 部分 |
 | A-02-05 | 真实访客 IP 与拦截证据关联 | 部分 |
 | A-02-06 | Telegram 真实送达 | 部分 |
-| A-02-07 | 官方 Console 注册同步（如适用） | 未关闭 |
+| A-02-07 | 官方 Console 注册同步（如适用） | 已关闭（不适用） |
 | A-02-08 | 真实 LAPI 中心同步 | 部分 |
 | A-02-09 | ARM64 默认启动（已知超时） | 未关闭（已知阻断） |
 | A-02-10 | 1 小时／24 小时长时稳定性 | 未关闭 |
@@ -82,7 +82,7 @@
 - **需要的最小证据**：节点注册前身份与配置哈希；`cscli console enroll` 输出与退出码、`systemctl status crowdsec`、`cscli console status`；Console 控制台接受后的实例状态；错误 key 或已注册实例的拒绝结果；凭据不回显。
 - **对应命令／工具**：菜单 `4 → 5 → 2`（`bind_crowdsec_console`，内部调用 `cscli console enroll` 并提示运行 `sudo cscli console status`）；`--status-details`、`--check-clean`；卸载时提示在控制台移除离线实例。当前版本没有独立 Console 命令行参数；本地测试只覆盖注册流程和错误传播，不能替代 Console 接受。
 - **不可替代的低层证据**：官方 Console 服务端接受结果与节点 `cscli console status` 的一致状态。本地模拟、注册请求返回 0 或配置写入成功都不等于 Console 已接受或决策管理已启用。
-- **当前状态**：未关闭（如适用）。历史只读检查见到 Console 未登记提示（见 [2026-11-02 VPS 216 只读复查](2026-11-02-vps216-readonly.md)），未发现真实 Console 接受注册与同步的验收记录；需由节点用途决定执行或记录“不适用”。
+- **当前状态**：已关闭（不适用）（2026-12-28 关闭，依据见 [2026-12-28 vps216 现场验收](2026-12-28-vps216-field-acceptance.md)）。用户确认测试节点不使用官方 Console，按验收清单“明确决定不使用 Console”记为“不适用”并关闭；原因：测试专用节点，无 Console 管理用途，Console 注册同步能力不适用于该节点。历史只读检查见到 Console 未登记提示（见 [2026-11-02 VPS 216 只读复查](2026-11-02-vps216-readonly.md)），未发现真实 Console 接受注册与同步的验收记录；本项按“不适用”关闭，不默认记为通过。
 
 ## A-02-08 真实 LAPI 中心同步
 
@@ -114,7 +114,7 @@
 - **需要的最小证据**：私有 JSON 配置、事务 ID 与 manifest／journal 摘要；apply 前后运行值、文件哈希、systemd unit／timer 状态；定时回滚或手工回滚的时间线、退出码和恢复后的规则／值；外部客户端对照；外部漂移场景；SSH 连接与业务恢复记录；失败与重试记录。
 - **对应命令／工具**：`--network-status`、`--network-plan`、`--network-apply`、`--network-verify`、`--network-commit`、`--network-rollback`（菜单 `4 → 4 → 7`）；`--port-policy-status`、`--port-policy-plan`、`--port-policy-apply`、`--port-policy-verify`、`--port-policy-commit`、`--port-policy-rollback`（菜单 `4 → 4 → 8`）；直接 Python 入口 `python3 lib/crowdbastion_network.py status|plan|apply|verify|commit|rollback`、`python3 lib/crowdbastion_port_policy.py plan|apply|status|verify|commit|rollback|reapply`、`python3 lib/crowdbastion_change.py rollback --root ROOT --id ID`；防火墙后端迁移回退使用 `--firewall-maintenance`（菜单 `4 → 4 → 5 → 5`）或 `sudo python3 /var/lib/crowdbastion/firewall-migration/crowdsec_firewall_migrate.py rollback`；说明见 [网络配置](../network-configuration.md)、[端口策略](../port-policy.md)、[防火墙维护](../firewall-maintenance.md)；回归 `python3 tests/run_tests.py --module test_network --module test_network_cli --module test_port_policy --module test_port_policy_cli --module test_change_transactions`。
 - **不可替代的低层证据**：真实内核规则／运行值、真实 systemd 定时器回退、真实外部客户端允许／阻断对照（第 1 层与第 6 层）以及回滚后业务和 SSH 可用性。本地命名空间、夹具或规则构造通过不能替代生产式事务的真实定时回滚和外部流量验收。
-- **当前状态**：部分。规则构造、事务、漂移保护、15 分钟回退定时器和隔离网络命名空间回放已有回归及部分现场应用／提交记录（如 [2026-11-03 VPS 216 TCP 复审](2026-11-03-vps216-tcp-review.md) 明确未执行生产回退演练）；当前基线在真实测试节点的网络／端口策略完整事务与定时回滚未关闭，[2026-11-07 真实内核与 Docker 链路验证](2026-11-07-kernel-docker-validation.md) 明确保留“网络／端口策略完整事务及定时回滚”。
+- **当前状态**：部分。规则构造、事务、漂移保护、15 分钟回退定时器和隔离网络命名空间回放已有回归及部分现场应用／提交记录（如 [2026-11-03 VPS 216 TCP 复审](2026-11-03-vps216-tcp-review.md) 明确未执行生产回退演练）；当前基线在真实测试节点的网络／端口策略完整事务与定时回滚未关闭，[2026-11-07 真实内核与 Docker 链路验证](2026-11-07-kernel-docker-validation.md) 明确保留“网络／端口策略完整事务及定时回滚”。2026-12-28 已在 vps216 补做 15 分钟定时自动回退与手工回退实证（端口策略 + 网络 TCP 各一组，含运行值 45→60→45 与 60 恢复、外部 IPv4 来源 NAT-22 对 19001 的阻断／恢复及 19002 对照、SSH 全程可用；详见 [2026-12-28 vps216 现场验收](2026-12-28-vps216-field-acceptance.md) 第 4.1 节）；仍缺外部漂移演练，且未做 IPv6／独立多来源对照与 SSH 连续性专项记录，故仍记部分未关闭。
 
 ---
 
