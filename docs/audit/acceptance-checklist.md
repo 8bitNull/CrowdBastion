@@ -12,9 +12,9 @@
 
 | 编号 | 验收项 | 当前状态 |
 | --- | --- | --- |
-| A-02-01 | 真实 VPS 软件包安装、重复安装与卸载 | 部分 |
+| A-02-01 | 真实 VPS 软件包安装、重复安装与卸载 | 已关闭 |
 | A-02-02 | 生产网站接入与重载 | 部分 |
-| A-02-03 | 冷启动／重启恢复 | 部分 |
+| A-02-03 | 冷启动／重启恢复 | 已关闭 |
 | A-02-04 | 公网 IPv4／IPv6 TCP／UDP 允许与阻断对照 | 部分 |
 | A-02-05 | 真实访客 IP 与拦截证据关联 | 部分 |
 | A-02-06 | Telegram 真实送达 | 部分 |
@@ -34,7 +34,7 @@
 - **需要的最小证据**：节点发行版、内核、架构、内存与仓库提交版本；安装前后 `dpkg-query`／`rpm -q`、`systemctl status/is-enabled`、`crowdsec -t`、`cscli bouncers list` 输出；重复安装前后的服务 PID／启动时间和配置指纹对比；卸载后 `--check-clean` 与包查询结果；失败轮次的退出码和恢复结果。
 - **对应命令／工具**：`sudo bash crowdbastion.sh --install-core`（网站）或 `--install-relay`（本地中转）／`--install-relay-bouncer`（远端执行）；重复执行同一安装入口；`--status`、`--status-details`、`--status-json`、`--check-logs`、`--runtime-status`、`--check-clean`；卸载使用 `--uninstall`（等同 `--deep-clean`／`--purge`），先按提示撤销 `--restore-real-ip`／`--restore-host-real-ip`、`--disable-appsec`、`--remove-web-bouncer`；隔离预演可用 `tests/verify_vps_systemd.py`、`tests/verify_vps_rpm_arm.py`、`tests/prepare_vps_deb.py`、`tests/prepare_vps_rpm_arm.py`、`tests/verify_vps_matrix.py`（分支夹具，不等于真实发行版）。回归入口：`python3 tests/run_tests.py --tier quick`、`python3 tests/run_tests.py --tier archive`。
 - **不可替代的低层证据**：真实包管理器事务与 systemd 启动结果（第 1 层）；真实 LAPI 认证与决策同步（第 2 层及后续）。模拟包管理器和分支夹具不能替代真实 apt/rpm、真实 systemd 和真实节点重启后的服务状态；卸载后的残留检查必须来自目标节点本身。
-- **当前状态**：部分。历史 QEMU 客机已有 Debian 12／13、Ubuntu、RPM 系列和 ARM64 的首次／重复安装与部分移除／迁移保护证据（见 [2026-10-12 兼容性矩阵](2026-10-12-vps-compatibility.md)、[安装失败定位](2026-10-12-core-install-diagnosis.md)、[ARM64 后续诊断](2026-10-12-arm64-followup.md)）；当前基线在指定真实 VPS 的首次安装、重复安装与完整卸载未关闭，且 [2026-11-07 真实内核与 Docker 链路验证](2026-11-07-kernel-docker-validation.md) 明确保留“生产软件包安装”。
+- **当前状态**：已关闭（2026-12-28 关闭，证据见 [2026-12-28 vps216 现场验收](2026-12-28-vps216-field-acceptance.md)）。历史 QEMU 客机已有 Debian 12／13、Ubuntu、RPM 系列和 ARM64 的首次／重复安装与部分移除／迁移保护证据（见 [2026-10-12 兼容性矩阵](2026-10-12-vps-compatibility.md)、[安装失败定位](2026-10-12-core-install-diagnosis.md)、[ARM64 后续诊断](2026-10-12-arm64-followup.md)）；当前基线在指定真实 VPS 的首次安装、重复安装与完整卸载未关闭，且 [2026-11-07 真实内核与 Docker 链路验证](2026-11-07-kernel-docker-validation.md) 明确保留“生产软件包安装”。2026-12-28 已在真实 Debian 12 x86_64 测试 VPS 完成首次安装、重复安装（不新增账号、不升级包、不重启核心）与完整卸载并满足关闭条件。
 
 ## A-02-02 生产网站接入与重载
 
@@ -50,7 +50,7 @@
 - **需要的最小证据**：重启前后时间、节点 uptime／启动 ID、服务 `ActiveState`／`SubState`／`NRestarts`／`Result` 与 journal 摘要；`crowdsec -t`、`cscli decisions list`、内核集合／规则计数；重启后正常来源可达、被封测试来源的新连接失败、解封后恢复；任何 OOM、超时或失败服务日志。
 - **对应命令／工具**：重启后在节点执行 `sudo bash crowdbastion.sh --status`、`--status-details`、`--status-json`、`--relay-status-details`、`--relay-path`、`--verify-relay`／`--verify-relay-lifecycle`（真实外部对照由操作者确认）、`--relay-acceptance`；防火墙启动检查与修复用 `--firewall-check`、`--firewall-maintenance`、`--repair-existing`；隔离客机预演可用 `tests/verify_vps_systemd.py`、`tests/verify_vps_rpm_arm.py`（含三次重启断言）。回归入口：`python3 tests/run_tests.py --tier quick`、`python3 tests/run_tests.py --module test_firewall_startup`。
 - **不可替代的低层证据**：真实 systemd 冷启动后的服务状态和实际决策入核（第 1、2 层）；重启后的正常对照与封禁来源外部新连接对照（第 6 层）。QEMU 客机通过只证明该版本、镜像和配置；ARM64 默认启动另见 A-02-09。
-- **当前状态**：部分。历史 QEMU 客机空白本地核心的三次重启及决策增删同步有通过记录（Debian 12 1 GiB、CentOS Stream 9 1 GiB，见 [2026-10-12 修复进度](2026-10-12-vps-repair-progress.md)、[Hub 快照内存修复](2026-10-12-hub-blob-memory-repair.md)）；指定真实 VPS 的冷启动恢复未关闭。
+- **当前状态**：已关闭（2026-12-28 关闭，证据见 [2026-12-28 vps216 现场验收](2026-12-28-vps216-field-acceptance.md)）。历史 QEMU 客机空白本地核心的三次重启及决策增删同步有通过记录（Debian 12 1 GiB、CentOS Stream 9 1 GiB，见 [2026-10-12 修复进度](2026-10-12-vps-repair-progress.md)、[Hub 快照内存修复](2026-10-12-hub-blob-memory-repair.md)）；指定真实 VPS 的冷启动恢复未关闭。2026-12-28 已在真实测试 VPS 执行完整重启，验证核心与 Firewall Bouncer 自动恢复、有效决策保留入核与删除后清理。
 
 ## A-02-04 公网 IPv4／IPv6 TCP／UDP 允许与阻断对照
 
